@@ -1,0 +1,245 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: it\n"
+
+msgid "Cancel"
+msgstr "Annulla"
+
+msgid "Open Drewzer"
+msgstr "Apri Drewzer"
+
+msgid "Create"
+msgstr "Crea"
+
+msgid "Quit"
+msgstr "Esci"
+
+msgid "Explore"
+msgstr "Esplora"
+
+msgid "My playlist"
+msgstr "La mia playlist"
+
+msgid "Library"
+msgstr "Libreria"
+
+msgid "New playlist"
+msgstr "Nuova playlist"
+
+msgid "Pause"
+msgstr "Pausa"
+
+msgid "Previous"
+msgstr "Precedente"
+
+msgid "Play"
+msgstr "Riproduci"
+
+msgid "Next"
+msgstr "Successivo"
+
+msgid "No favorites yet"
+msgstr "Ancora nessun preferito"
+
+msgid "Open"
+msgstr "Apri"
+
+msgid "Appearance"
+msgstr "Aspetto"
+
+msgid "Songs"
+msgstr "Brani"
+
+msgid "Albums"
+msgstr "Album"
+
+msgid "Artists"
+msgstr "Artisti"
+
+msgid "Playlists"
+msgstr "Playlist"
+
+msgid "Popular songs"
+msgstr "Brani popolari"
+
+msgid "Similar songs"
+msgstr "Brani simili"
+
+msgid "Songs, albums, artists, playlists, and even unofficial videos and uploads."
+msgstr "Brani, album, artisti, playlist e anche video e upload non ufficiali."
+
+msgid "Cache (songs and covers)"
+msgstr "Cache (brani e copertine)"
+
+msgid "Data folder"
+msgstr "Cartella dati"
+
+msgid "Shuffle"
+msgstr "Casuale"
+
+msgid "When you close the window the music keeps playing and Drewzer stays next to the clock, using very little memory."
+msgstr "Chiudendo la finestra la musica continua e Drewzer resta vicino all'orologio, usando pochissima memoria."
+
+msgid "Keep playing in the background"
+msgstr "Continua in background"
+
+msgid "What do you want to listen to?"
+msgstr "Cosa vuoi ascoltare?"
+
+msgid "Equalizer"
+msgstr "Equalizzatore"
+
+msgid "Stop"
+msgstr "Fermati"
+
+msgid "The app's main color: buttons, sliders, the song that's playing."
+msgstr "Il colore principale dell'app: pulsanti, cursori, brano in riproduzione."
+
+msgid "Settings"
+msgstr "Impostazioni"
+
+msgid "Start searching"
+msgstr "Inizia a cercare"
+
+msgid "Your library"
+msgstr "La tua libreria"
+
+msgid "Your playlists"
+msgstr "Le tue playlist"
+
+msgid "MOODS & GENRES"
+msgstr "MOOD E GENERI"
+
+msgid "ARTIST"
+msgstr "ARTISTA"
+
+msgid "No downloaded songs"
+msgstr "Nessun brano scaricato"
+
+msgid "No results"
+msgstr "Nessun risultato"
+
+msgid "Oops"
+msgstr "Ops"
+
+msgid "Empty playlist"
+msgstr "Playlist vuota"
+
+msgid "When the queue ends"
+msgstr "Quando la coda finisce"
+
+msgid "Restart"
+msgstr "Ricomincia"
+
+msgid "Playback"
+msgstr "Riproduzione"
+
+msgid "Recent searches"
+msgstr "Ricerche recenti"
+
+msgid "Download"
+msgstr "Scarica"
+
+msgid "Downloaded"
+msgstr "Scaricato"
+
+msgid "Download songs, albums or playlists to listen offline."
+msgstr "Scarica brani, album o playlist per ascoltarli anche offline."
+
+msgid "Pick a preset or move the sliders however you like: bass on the left, treble on the right. Double-click a slider to reset it."
+msgstr "Scegli un preset o muovi i cursori come vuoi: a sinistra i bassi, a destra gli alti. Doppio clic su un cursore per riportarlo a zero."
+
+msgid "Type the name of a song, an artist or an album in the bar above. The songs you play will show up here."
+msgstr "Scrivi il nome di un brano, di un artista o di un album nella barra in alto. I brani che ascolti compariranno qui."
+
+msgid "Storage and data"
+msgstr "Spazio e dati"
+
+msgid "Clear"
+msgstr "Svuota"
+
+msgid "Tap the heart on a song to find it here."
+msgstr "Tocca il cuore su un brano per ritrovarlo qui."
+
+msgid "Use the … menu on a song and pick this playlist."
+msgstr "Usa il menu … su un brano e scegli questa playlist."
+
+msgid "Applies to playlists, albums and searches. It's remembered even after you close the app."
+msgstr "Vale per playlist, album e ricerche. Resta salvato anche quando chiudi l'app."
+
+msgid "Videos & uploads"
+msgstr "Video e upload"
+
+msgid "Queue"
+msgstr "Coda"
+
+msgid "NOW PLAYING"
+msgstr "IN RIPRODUZIONE"
+
+msgid "PLAYING FROM"
+msgstr "IN RIPRODUZIONE DA"
+
+msgid "We couldn't find lyrics for this song."
+msgstr "Per questo brano non abbiamo trovato il testo."
+
+msgid "Then it keeps going with similar songs, automatically"
+msgstr "Poi continua con brani simili, in automatico"
+
+msgid "Lyrics"
+msgstr "Testo"
+
+msgid "Lyrics not available"
+msgstr "Testo non disponibile"
+
+msgid "ADD TO PLAYLIST"
+msgstr "AGGIUNGI A PLAYLIST"
+
+msgid "Add to queue"
+msgstr "Aggiungi alla coda"
+
+msgid "Search songs, albums, artists, videos"
+msgstr "Cerca brani, album, artisti, video"
+
+msgid "Show less"
+msgstr "Mostra meno"
+
+msgid "Show all"
+msgstr "Mostra tutto"
+
+msgid "New playlist…"
+msgstr "Nuova playlist…"
+
+msgid "Song radio"
+msgstr "Radio dal brano"
+
+msgid "Remove from playlist"
+msgstr "Rimuovi dalla playlist"
+
+msgid "Play next"
+msgstr "Riproduci dopo"
+
+msgid "Go to album"
+msgstr "Vai all'album"
+
+msgid "Go to artist"
+msgstr "Vai all'artista"
+
+msgid "Language"
+msgstr "Lingua"
+
+msgid "The app's language. Automatic based on Windows, or pick one."
+msgstr "La lingua dell'app. Automatica in base a Windows, oppure scegli tu."
+
+msgid "Automatic"
+msgstr "Automatica"
+
+msgid "{} · songs you play stay cached so they start instantly."
+msgstr "{} · i brani ascoltati restano in cache per ripartire subito."
+
+msgid "Drewzer 0.1 · music from YouTube Music · lyrics from LRCLIB · {}"
+msgstr "Drewzer 0.1 · musica da YouTube Music · testi da LRCLIB · {}"
+
+msgid "Lyrics: {}"
+msgstr "Testo: {}"
+

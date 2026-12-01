@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! Drewzer — player musicale leggero (YouTube Music) per Windows.
 
+#[macro_use]
+mod i18n;
 mod app;
 mod audio;
 mod db;

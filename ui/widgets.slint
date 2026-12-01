@@ -500,37 +500,37 @@ export component TrackItem inherits Rectangle {
                 padding: 6px;
                 spacing: 0px;
                 MenuEntry {
-                    text: "Riproduci dopo";
+                    text: @tr("Play next");
                     icon: @image-url("icons/queue.svg");
                     clicked => { App.play-next(trk.id); menu.close(); }
                 }
                 MenuEntry {
-                    text: "Aggiungi alla coda";
+                    text: @tr("Add to queue");
                     icon: @image-url("icons/plus.svg");
                     clicked => { App.add-queue(trk.id); menu.close(); }
                 }
                 MenuEntry {
-                    text: "Radio dal brano";
+                    text: @tr("Song radio");
                     icon: @image-url("icons/radio.svg");
                     clicked => { App.radio(trk.id); menu.close(); }
                 }
                 MenuEntry {
-                    text: trk.downloaded ? "Scaricato" : "Scarica";
+                    text: trk.downloaded ? @tr("Downloaded") : @tr("Download");
                     icon: trk.downloaded ? @image-url("icons/downloaded.svg") : @image-url("icons/download.svg");
                     clicked => { App.download(trk.id); menu.close(); }
                 }
                 if trk.album != "": MenuEntry {
-                    text: "Vai all'album";
+                    text: @tr("Go to album");
                     icon: @image-url("icons/disc.svg");
                     clicked => { App.go-album(trk.id); menu.close(); }
                 }
                 MenuEntry {
-                    text: "Vai all'artista";
+                    text: @tr("Go to artist");
                     icon: @image-url("icons/user.svg");
                     clicked => { App.go-artist(trk.id); menu.close(); }
                 }
                 if root.editable: MenuEntry {
-                    text: "Rimuovi dalla playlist";
+                    text: @tr("Remove from playlist");
                     icon: @image-url("icons/trash.svg");
                     danger: true;
                     clicked => { App.remove-from-playlist(trk.id); menu.close(); }
@@ -540,7 +540,7 @@ export component TrackItem inherits Rectangle {
                     background: Theme.line;
                 }
                 Text {
-                    text: "AGGIUNGI A PLAYLIST";
+                    text: @tr("ADD TO PLAYLIST");
                     font-size: 10.5px;
                     font-weight: 700;
                     color: Theme.faint;
@@ -554,7 +554,7 @@ export component TrackItem inherits Rectangle {
                     clicked => { App.add-to-playlist(trk.id, p.id); menu.close(); }
                 }
                 MenuEntry {
-                    text: "Nuova playlist…";
+                    text: @tr("New playlist…");
                     icon: @image-url("icons/plus.svg");
                     clicked => {
                         menu.close();
@@ -771,7 +771,7 @@ export component ShelfView inherits VerticalLayout {
         SectionTitle { text: shelf.title; vertical-alignment: center; }
         Rectangle { horizontal-stretch: 1; }
         if (shelf.kind == 0 && shelf.cards.length > 6) || (shelf.kind == 1 && shelf.tracks.length > 5): Text {
-            text: root.expanded ? "Mostra meno" : "Mostra tutto";
+            text: root.expanded ? @tr("Show less") : @tr("Show all");
             font-size: 13px;
             font-weight: 600;
             color: sta.has-hover ? Theme.text : Theme.muted;
@@ -799,7 +799,7 @@ export component ShelfView inherits VerticalLayout {
 
 export component SearchBox inherits Rectangle {
     in-out property <string> text <=> input.text;
-    in property <string> placeholder: "Cerca brani, album, artisti, video";
+    in property <string> placeholder: @tr("Search songs, albums, artists, videos");
     callback edited(string);
     callback accepted(string);
     callback focused();

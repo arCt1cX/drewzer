@@ -2,8 +2,12 @@
 use std::path::PathBuf;
 
 fn main() {
-    let config = slint_build::CompilerConfiguration::new().with_style("fluent-dark".into());
-    slint_build::compile_with_config("ui/app.slint", config).expect("compilazione UI Slint");
+    let config = slint_build::CompilerConfiguration::new()
+        .with_style("fluent-dark".into())
+        .with_bundled_translations("translations")
+        .with_default_translation_context(slint_build::DefaultTranslationContext::None);
+    slint_build::compile_with_config("ui/app.slint", config).expect("Slint UI compilation");
+    println!("cargo:rerun-if-changed=translations");
 
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
@@ -15,17 +19,17 @@ fn main() {
             &rc,
             format!(
                 "1 ICON \"{ico_s}\"\n\
-                 1 VERSIONINFO\n FILEVERSION 0,1,0,0\n PRODUCTVERSION 0,1,0,0\n BEGIN\n  BLOCK \"StringFileInfo\"\n  BEGIN\n   BLOCK \"041004B0\"\n   BEGIN\n\
-                 \x20   VALUE \"FileDescription\", \"Drewzer\"\n    VALUE \"ProductName\", \"Drewzer\"\n    VALUE \"FileVersion\", \"0.1.0\"\n    VALUE \"ProductVersion\", \"0.1.0\"\n    VALUE \"OriginalFilename\", \"drewzer.exe\"\n\
-                 \x20  END\n  END\n  BLOCK \"VarFileInfo\"\n  BEGIN\n   VALUE \"Translation\", 0x0410, 1200\n  END\n END\n"
+                 1 VERSIONINFO\n FILEVERSION 0,1,0,0\n PRODUCTVERSION 0,1,0,0\n BEGIN\n  BLOCK \"StringFileInfo\"\n  BEGIN\n   BLOCK \"040904B0\"\n   BEGIN\n\
+                 \x20   VALUE \"FileDescription\", \"Drewzer\"\n    VALUE \"ProductName\", \"Drewzer\"\n    VALUE \"FileVersion\", \"0.1.0\"\n    VALUE \"ProductVersion\", \"0.1.0\"\n    VALUE \"OriginalFilename\", \"Drewzer.exe\"\n\
+                 \x20  END\n  END\n  BLOCK \"VarFileInfo\"\n  BEGIN\n   VALUE \"Translation\", 0x0409, 1200\n  END\n END\n"
             ),
         )
         .unwrap();
-        embed_resource::compile(&rc, embed_resource::NONE).manifest_optional().expect("risorse Windows");
+        embed_resource::compile(&rc, embed_resource::NONE).manifest_optional().expect("Windows resources");
     }
 }
 
-/// Stesso disegno di sys::logo_pixels: quadrato viola arrotondato con 4 barre.
+/// Same drawing as sys::logo_pixels: rounded purple square with 4 bars.
 fn logo_rgba(size: u32) -> Vec<u8> {
     let s = size as f32;
     let mut px = vec![0u8; (size * size * 4) as usize];
@@ -70,7 +74,7 @@ fn logo_rgba(size: u32) -> Vec<u8> {
     px
 }
 
-/// File .ico con immagini PNG a più dimensioni.
+/// .ico file with PNG images at several sizes.
 fn write_ico(path: &std::path::Path) {
     let sizes = [16u32, 20, 24, 32, 40, 48, 64, 128, 256];
     let mut pngs = Vec::new();

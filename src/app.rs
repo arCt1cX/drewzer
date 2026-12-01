@@ -5,6 +5,7 @@ use crate::audio::engine::{self, Engine, Event, Source};
 use crate::audio::eq::PRESETS;
 use crate::audio::stream::StreamBuf;
 use crate::db::Db;
+use crate::i18n::t as tr;
 use crate::lyrics::{self, Lyrics};
 use crate::model::*;
 use crate::yt::{self, Yt};
@@ -247,7 +248,8 @@ fn data_dir() -> PathBuf {
 }
 
 pub fn run() -> anyhow::Result<()> {
-    if sys::signal_existing() {
+    let testing = std::env::args().any(|a| a == "--tour" || a == "--selftest");
+    if !testing && sys::signal_existing() {
         return Ok(());
     }
     let data = data_dir();
@@ -268,7 +270,8 @@ pub fn run() -> anyhow::Result<()> {
 
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().thread_name("drewzer-net").build()?;
     let db = Db::open(&data.join("drewzer.db"))?;
-    let yt = Yt::new(&data.join("cache"))?;
+    crate::i18n::set_it(crate::i18n::resolve(&db.get_setting("lang").unwrap_or_default()));
+    let yt = Yt::new(&data.join("cache"), crate::i18n::it(), &sys::system_locale().1)?;
     let http = yt.http().clone();
     let svc = Arc::new(Svc { yt, db, http, img_dir, audio_dir, dl_dir, data_dir: data });
 
@@ -286,7 +289,9 @@ pub fn run() -> anyhow::Result<()> {
     let ctl = Rc::new(Ctl::new(svc, rt.handle().clone(), eng, logo));
     CTL.with(|c| *c.borrow_mut() = Some(ctl.clone()));
 
-    sys::listen_instances(|| ui(|c| c.show_window()));
+    if !testing {
+        sys::listen_instances(|| ui(|c| c.show_window()));
+    }
 
     ctl.create_tray();
     ctl.show_window();
@@ -417,6 +422,9 @@ impl Ctl {
 
     /// Giro automatico delle pagine (per screenshot di controllo).
     fn tour_step(self: &Rc<Self>, n: u32) {
+        if n == 1 && std::env::args().any(|a| a == "--en") {
+            self.set_lang(1);
+        }
         match n {
             2 => self.search_now("juice wrld".into()),
             6 => self.play_in("search", 0),
@@ -579,6 +587,7 @@ impl Ctl {
             }
         };
         w.set_logo(self.logo.clone());
+        let _ = slint::select_bundled_translation(if crate::i18n::it() { "it" } else { "" });
         {
             let me = Rc::downgrade(self);
             w.window().on_close_requested(move || {
@@ -770,16 +779,41 @@ impl Ctl {
             c.svc.db.set_setting("close_to_tray", if on { "1" } else { "0" });
             c.with_app(|a| a.set_close_to_tray(on));
         });
+        cb!(on_set_lang, |c, i: i32| c.set_lang(i));
         cb!(on_set_accent, |c, i: i32| {
             let i = (i.max(0) as usize).min(ACCENTS.len() - 1);
             c.svc.db.set_setting("accent", &i.to_string());
             c.apply_theme();
-            c.toast(format!("Colore: {}", ACCENTS[i].0));
+            c.toast(tf!("Color: {}", "Colore: {}", accent_name(i)));
         });
         cb!(on_clear_cache, |c| c.clear_cache());
         cb!(on_open_data_folder, |c| {
             let _ = std::process::Command::new("explorer").arg(&c.svc.data_dir).spawn();
         });
+    }
+
+    fn lang_index(&self) -> i32 {
+        match self.svc.db.get_setting("lang").as_deref() {
+            Some("en") => 1,
+            Some("it") => 2,
+            _ => 0,
+        }
+    }
+
+    fn set_lang(self: &Rc<Self>, i: i32) {
+        let v = match i {
+            1 => "en",
+            2 => "it",
+            _ => "auto",
+        };
+        self.svc.db.set_setting("lang", v);
+        crate::i18n::set_it(crate::i18n::resolve(v));
+        let _ = slint::select_bundled_translation(if crate::i18n::it() { "it" } else { "" });
+        // titoli e testi generati dal codice nella nuova lingua
+        self.st.borrow_mut().explore_loaded = false;
+        self.render_all();
+        self.load_home();
+        self.toast(tr("Language: English", "Lingua: Italiano"));
     }
 
     fn accent_index(&self) -> usize {
@@ -796,8 +830,9 @@ impl Ctl {
             t.set_accent_lo(rgb(lo));
             let app = w.global::<App>();
             app.set_accents(ModelRc::new(VecModel::from(ACCENTS.iter().map(|x| rgb(x.1)).collect::<Vec<_>>())));
-            app.set_accent_names(ModelRc::new(VecModel::from(ACCENTS.iter().map(|x| ss(x.0)).collect::<Vec<_>>())));
+            app.set_accent_names(ModelRc::new(VecModel::from((0..ACCENTS.len()).map(|i| ss(accent_name(i))).collect::<Vec<_>>())));
             app.set_accent_index(i as i32);
+            app.set_lang_index(self.lang_index());
         }
     }
 
@@ -810,10 +845,10 @@ impl Ctl {
                 Nav::Detail(..) => 4,
             };
             let h = sys::local_hour();
-            let g = if h < 5 { "Buonanotte" } else if h < 13 { "Buongiorno" } else if h < 18 { "Buon pomeriggio" } else { "Buonasera" };
+            let g = if h < 5 { tr("Good night", "Buonanotte") } else if h < 13 { tr("Good morning", "Buongiorno") } else if h < 18 { tr("Good afternoon", "Buon pomeriggio") } else { tr("Good evening", "Buonasera") };
             (page, g)
         };
-        let presets: Vec<SharedString> = PRESETS.iter().map(|p| ss(p.name)).collect();
+        let presets: Vec<SharedString> = PRESETS.iter().map(|p| ss(tr(p.en, p.name))).collect();
         {
             let st = self.st.borrow();
             self.with_app(|a| {
@@ -1176,7 +1211,7 @@ impl Ctl {
         }
         for p in db.playlists().unwrap_or_default() {
             v.push((
-                Card { kind: CardKind::LocalPlaylist, id: p.id.to_string(), title: p.name, subtitle: format!("Playlist · {} brani", p.count), thumb: String::new(), color: 0 },
+                Card { kind: CardKind::LocalPlaylist, id: p.id.to_string(), title: p.name, subtitle: tf!("Playlist · {} songs", "Playlist · {} brani", p.count), thumb: String::new(), color: 0 },
                 p.covers,
             ));
         }
@@ -1201,9 +1236,9 @@ impl Ctl {
             rows.push(r);
         }
         let mut lib = rows.clone();
-        lib.push(CardRow { kind: ss("new"), title: ss("Nuova playlist"), subtitle: ss("Crea"), tint: rgb(0x1B1623), ..Default::default() });
+        lib.push(CardRow { kind: ss("new"), title: ss(tr("New playlist", "Nuova playlist")), subtitle: ss(tr("Create", "Crea")), tint: rgb(0x1B1623), ..Default::default() });
         let mut home = rows;
-        home.push(CardRow { kind: ss("new"), title: ss("Nuova playlist"), subtitle: ss("Crea"), tint: rgb(0x1B1623), ..Default::default() });
+        home.push(CardRow { kind: ss("new"), title: ss(tr("New playlist", "Nuova playlist")), subtitle: ss(tr("Create", "Crea")), tint: rgb(0x1B1623), ..Default::default() });
         let picks: Vec<PickRow> = self.svc.db.playlists().unwrap_or_default().into_iter().map(|p| PickRow { id: p.id as i32, name: ss(p.name) }).collect();
         let mh = Rc::new(VecModel::from(home));
         let ml = Rc::new(VecModel::from(lib));
@@ -1233,16 +1268,16 @@ impl Ctl {
         let most = db.most_played(10).unwrap_or_default();
         let mut shelves = Vec::new();
         if !recent.is_empty() {
-            shelves.push(ShelfDef { title: "Ascoltati di recente".into(), data: ShelfData::Tracks("home:recent".into(), recent) });
+            shelves.push(ShelfDef { title: tr("Recently played", "Ascoltati di recente").into(), data: ShelfData::Tracks("home:recent".into(), recent) });
         }
         if most.len() >= 3 {
-            shelves.push(ShelfDef { title: "I tuoi più ascoltati".into(), data: ShelfData::Tracks("home:most".into(), most) });
+            shelves.push(ShelfDef { title: tr("Your most played", "I tuoi più ascoltati").into(), data: ShelfData::Tracks("home:most".into(), most) });
         }
         // da YouTube Music (una volta caricato esplora)
         {
             let st = self.st.borrow();
             for s in &st.explore_shelves {
-                if s.title == "Nuove uscite" || s.title == "Top brani in Italia" {
+                if s.title == tr("New releases", "Nuove uscite") || s.title == tr("Top songs", "Top brani") {
                     let mut s = s.clone();
                     if let ShelfData::Tracks(_, t) = &s.data {
                         s.data = ShelfData::Tracks("home:top".into(), t.clone());
@@ -1283,22 +1318,22 @@ impl Ctl {
             ui(move |c| {
                 let mut shelves = Vec::new();
                 if !ex.moods.is_empty() {
-                    shelves.push(ShelfDef { title: "Mood e momenti".into(), data: ShelfData::Genres(ex.moods) });
+                    shelves.push(ShelfDef { title: tr("Moods & moments", "Mood e momenti").into(), data: ShelfData::Genres(ex.moods) });
                 }
                 if !ex.top_tracks.is_empty() {
-                    shelves.push(ShelfDef { title: "Top brani in Italia".into(), data: ShelfData::Tracks("explore:top".into(), ex.top_tracks) });
+                    shelves.push(ShelfDef { title: tr("Top songs", "Top brani").into(), data: ShelfData::Tracks("explore:top".into(), ex.top_tracks) });
                 }
                 if !ex.new_albums.is_empty() {
-                    shelves.push(ShelfDef { title: "Nuove uscite".into(), data: ShelfData::Cards(ex.new_albums) });
+                    shelves.push(ShelfDef { title: tr("New releases", "Nuove uscite").into(), data: ShelfData::Cards(ex.new_albums) });
                 }
                 if !ex.trending.is_empty() {
-                    shelves.push(ShelfDef { title: "In tendenza".into(), data: ShelfData::Tracks("explore:trend".into(), ex.trending) });
+                    shelves.push(ShelfDef { title: tr("Trending", "In tendenza").into(), data: ShelfData::Tracks("explore:trend".into(), ex.trending) });
                 }
                 if !ex.chart_playlists.is_empty() {
-                    shelves.push(ShelfDef { title: "Classifiche".into(), data: ShelfData::Cards(ex.chart_playlists) });
+                    shelves.push(ShelfDef { title: tr("Charts", "Classifiche").into(), data: ShelfData::Cards(ex.chart_playlists) });
                 }
                 if !ex.genres.is_empty() {
-                    shelves.push(ShelfDef { title: "Generi".into(), data: ShelfData::Genres(ex.genres) });
+                    shelves.push(ShelfDef { title: tr("Genres", "Generi").into(), data: ShelfData::Genres(ex.genres) });
                 }
                 let ok = !shelves.is_empty();
                 {
@@ -1438,8 +1473,8 @@ impl Ctl {
                 let empty = tracks.is_empty() && cards.is_empty();
                 let msg = if empty {
                     match err {
-                        Some(e) if !e.contains("nessun") => format!("Problema di connessione: {e}"),
-                        _ => format!("Nessun risultato per \"{q}\". Prova un'altra scheda o parole diverse."),
+                        Some(e) if !e.contains("nessun") => tf!("Connection problem: {e}", "Problema di connessione: {e}"),
+                        _ => tf!("No results for \"{q}\". Try another tab or different words.", "Nessun risultato per \"{q}\". Prova un'altra scheda o parole diverse."),
                     }
                 } else {
                     String::new()
@@ -1513,14 +1548,14 @@ impl Ctl {
                 let n = t.len();
                 let total: u64 = t.iter().map(|x| x.duration as u64).sum();
                 let mosaic = distinct_thumbs(&t);
-                self.set_detail(DetailView { title: "Preferiti".into(), subtitle: format!("{n} brani · {}", fmt_total(total)), tracks: t, loading: false, tint: 0, mosaic, ..base });
+                self.set_detail(DetailView { title: tr("Favorites", "Preferiti").into(), subtitle: tf!("{n} songs · {}", "{n} brani · {}", fmt_total(total)), tracks: t, loading: false, tint: 0, mosaic, ..base });
                 return;
             }
             CardKind::Downloads => {
                 let t = self.svc.db.downloaded_tracks().unwrap_or_default();
                 let n = t.len();
                 let mosaic = distinct_thumbs(&t);
-                self.set_detail(DetailView { title: "Scaricati".into(), subtitle: format!("{n} brani · disponibili offline"), tracks: t, loading: false, tint: 0, mosaic, ..base });
+                self.set_detail(DetailView { title: tr("Downloaded", "Scaricati").into(), subtitle: tf!("{n} songs · available offline", "{n} brani · disponibili offline"), tracks: t, loading: false, tint: 0, mosaic, ..base });
                 return;
             }
             CardKind::LocalPlaylist => {
@@ -1540,7 +1575,7 @@ impl Ctl {
                     }
                     seen
                 };
-                self.set_detail(DetailView { title: name, subtitle: format!("La tua playlist · {} brani · {}", t.len(), fmt_total(total)), tracks: t, loading: false, mosaic, ..base });
+                self.set_detail(DetailView { title: name, subtitle: tf!("Your playlist · {} songs · {}", "La tua playlist · {} brani · {}", t.len(), fmt_total(total)), tracks: t, loading: false, mosaic, ..base });
                 return;
             }
             _ => {}
@@ -1558,16 +1593,16 @@ impl Ctl {
                         let a = svc.yt.artist(&id).await?;
                         let mut shelves = Vec::new();
                         if !a.albums.is_empty() {
-                            shelves.push(ShelfDef { title: "Album".into(), data: ShelfData::Cards(a.albums) });
+                            shelves.push(ShelfDef { title: tr("Albums", "Album").into(), data: ShelfData::Cards(a.albums) });
                         }
                         if !a.singles.is_empty() {
-                            shelves.push(ShelfDef { title: "Singoli ed EP".into(), data: ShelfData::Cards(a.singles) });
+                            shelves.push(ShelfDef { title: tr("Singles & EPs", "Singoli ed EP").into(), data: ShelfData::Cards(a.singles) });
                         }
                         if !a.playlists.is_empty() {
-                            shelves.push(ShelfDef { title: "Playlist".into(), data: ShelfData::Cards(a.playlists) });
+                            shelves.push(ShelfDef { title: tr("Playlists", "Playlist").into(), data: ShelfData::Cards(a.playlists) });
                         }
                         if !a.similar.is_empty() {
-                            shelves.push(ShelfDef { title: "Artisti simili".into(), data: ShelfData::Cards(a.similar) });
+                            shelves.push(ShelfDef { title: tr("Similar artists", "Artisti simili").into(), data: ShelfData::Cards(a.similar) });
                         }
                         DetailView { kind, id: id.clone(), title: a.name, subtitle: a.subtitle, thumb: a.thumb, round: true, tracks: a.tracks, shelves, loading: false, error: String::new(), tint: 0, mosaic: vec![] }
                     }
@@ -1578,7 +1613,7 @@ impl Ctl {
                     CardKind::Genre => {
                         let (name, secs) = svc.yt.genre(&id).await?;
                         let shelves = secs.into_iter().map(|s| ShelfDef { title: s.title, data: ShelfData::Cards(s.cards) }).collect();
-                        DetailView { kind, id: id.clone(), title: name, subtitle: "Playlist scelte da YouTube Music".into(), thumb: String::new(), round: false, tracks: vec![], shelves, loading: false, error: String::new(), tint: 0, mosaic: vec![] }
+                        DetailView { kind, id: id.clone(), title: name, subtitle: tr("Playlists picked by YouTube Music", "Playlist scelte da YouTube Music").into(), thumb: String::new(), round: false, tracks: vec![], shelves, loading: false, error: String::new(), tint: 0, mosaic: vec![] }
                     }
                     _ => anyhow::bail!("tipo non supportato"),
                 })
@@ -1593,7 +1628,7 @@ impl Ctl {
                     Err(e) => {
                         let mut d = c.st.borrow().detail.clone().unwrap();
                         d.loading = false;
-                        d.error = format!("Non sono riuscito a caricare questa pagina ({e}).");
+                        d.error = tf!("Couldn't load this page ({e}).", "Non sono riuscito a caricare questa pagina ({e}).");
                         c.set_detail(d);
                     }
                 }
@@ -1690,7 +1725,7 @@ impl Ctl {
         };
         if let Some((tracks, name)) = local {
             if tracks.is_empty() {
-                self.toast("La playlist è vuota");
+                self.toast(tr("The playlist is empty", "La playlist è vuota"));
                 return;
             }
             self.play_tracks(tracks, 0, name);
@@ -1698,7 +1733,7 @@ impl Ctl {
         }
         let svc = self.svc.clone();
         let id = id.to_string();
-        self.toast("Avvio…");
+        self.toast(tr("Starting…", "Avvio…"));
         self.rt.spawn(async move {
             let r: anyhow::Result<(Vec<Track>, String)> = async {
                 Ok(match k {
@@ -1716,7 +1751,7 @@ impl Ctl {
             .await;
             ui(move |c| match r {
                 Ok((t, name)) if !t.is_empty() => c.play_tracks(t, 0, name),
-                _ => c.toast("Non sono riuscito ad avviarla"),
+                _ => c.toast(tr("Couldn't start it", "Non sono riuscito ad avviarla")),
             });
         });
     }
@@ -1736,10 +1771,10 @@ impl Ctl {
         if self.svc.db.set_liked(&t, liked).is_ok() {
             if liked {
                 self.st.borrow_mut().liked.insert(id.to_string());
-                self.toast("Aggiunto ai Preferiti");
+                self.toast(tr("Added to Favorites", "Aggiunto ai Preferiti"));
             } else {
                 self.st.borrow_mut().liked.remove(id);
-                self.toast("Rimosso dai Preferiti");
+                self.toast(tr("Removed from Favorites", "Rimosso dai Preferiti"));
             }
         }
         self.refresh_flags();
@@ -1754,9 +1789,9 @@ impl Ctl {
         let Some(t) = self.find_track(id) else { return };
         let name = self.svc.db.playlist_name(pl).unwrap_or_default();
         match self.svc.db.add_to_playlist(pl, &t) {
-            Ok(true) => self.toast(format!("Aggiunto a {name}")),
-            Ok(false) => self.toast(format!("Già presente in {name}")),
-            Err(_) => self.toast("Errore"),
+            Ok(true) => self.toast(tf!("Added to {name}", "Aggiunto a {name}")),
+            Ok(false) => self.toast(tf!("Already in {name}", "Già presente in {name}")),
+            Err(_) => self.toast(tr("Error", "Errore")),
         }
         self.render_playlists();
         self.reload_local_detail(pl);
@@ -1771,15 +1806,15 @@ impl Ctl {
 
     fn new_playlist(self: &Rc<Self>, id: &str, name: &str) {
         let name = name.trim();
-        let name = if name.is_empty() { "La mia playlist" } else { name };
+        let name = if name.is_empty() { tr("My playlist", "La mia playlist") } else { name };
         let Ok(pl) = self.svc.db.create_playlist(name) else { return };
         if !id.is_empty() {
             if let Some(t) = self.find_track(id) {
                 let _ = self.svc.db.add_to_playlist(pl, &t);
             }
-            self.toast(format!("Creata \"{name}\" con il brano"));
+            self.toast(tf!("Created \"{name}\" with the song", "Creata \"{name}\" con il brano"));
         } else {
-            self.toast(format!("Creata \"{name}\""));
+            self.toast(tf!("Created \"{name}\"", "Creata \"{name}\""));
             self.go(Nav::Detail(CardKind::LocalPlaylist, pl.to_string()));
         }
         self.render_playlists();
@@ -1795,7 +1830,7 @@ impl Ctl {
     fn remove_from_playlist(self: &Rc<Self>, id: &str) {
         if let Some(pl) = self.current_local_playlist() {
             let _ = self.svc.db.remove_from_playlist(pl, id);
-            self.toast("Rimosso dalla playlist");
+            self.toast(tr("Removed from the playlist", "Rimosso dalla playlist"));
             self.reload_local_detail(pl);
             self.render_playlists();
         }
@@ -1815,7 +1850,7 @@ impl Ctl {
     fn delete_playlist(self: &Rc<Self>) {
         if let Some(pl) = self.current_local_playlist() {
             let _ = self.svc.db.delete_playlist(pl);
-            self.toast("Playlist eliminata");
+            self.toast(tr("Playlist deleted", "Playlist eliminata"));
             self.render_playlists();
             self.back();
         }
@@ -1825,7 +1860,7 @@ impl Ctl {
         let Some(t) = self.find_track(id) else { return };
         match t.album_id {
             Some(a) => self.go(Nav::Detail(CardKind::Album, a)),
-            None => self.toast("Album non disponibile"),
+            None => self.toast(tr("Album not available", "Album non disponibile")),
         }
     }
 
@@ -1842,7 +1877,7 @@ impl Ctl {
             let r = svc.yt.search_artists(&name).await;
             ui(move |c| match r.ok().and_then(|v| v.into_iter().next()) {
                 Some(a) => c.go(Nav::Detail(CardKind::Artist, a.id)),
-                None => c.toast("Artista non trovato"),
+                None => c.toast(tr("Artist not found", "Artista non trovato")),
             });
         });
     }
@@ -1854,17 +1889,17 @@ impl Ctl {
     fn list_context_name(&self, list: &str) -> String {
         let st = self.st.borrow();
         if list == "search" {
-            format!("Ricerca \"{}\"", st.query)
+            tf!("Search \"{}\"", "Ricerca \"{}\"", st.query)
         } else if list == "detail" || list.starts_with("dshelf:") {
             st.detail.as_ref().map(|d| d.title.clone()).unwrap_or_default()
         } else if list == "home:recent" {
-            "Ascoltati di recente".into()
+            tr("Recently played", "Ascoltati di recente").into()
         } else if list == "home:most" {
-            "I tuoi più ascoltati".into()
+            tr("Your most played", "I tuoi più ascoltati").into()
         } else if list == "home:top" || list == "explore:top" {
-            "Top brani in Italia".into()
+            tr("Top songs", "Top brani").into()
         } else if list == "explore:trend" {
-            "In tendenza".into()
+            tr("Trending", "In tendenza").into()
         } else {
             String::new()
         }
@@ -2141,7 +2176,7 @@ impl Ctl {
                 };
                 self.with_app(|a| a.set_buffering(false));
                 let title = self.st.borrow().cur.as_ref().map(|t| t.title.clone()).unwrap_or_default();
-                self.toast(format!("Non riesco a riprodurre \"{title}\""));
+                self.toast(tf!("Can't play \"{title}\"", "Non riesco a riprodurre \"{title}\""));
                 if n <= 3 {
                     let me = Rc::downgrade(self);
                     slint::Timer::single_shot(Duration::from_millis(900), move || {
@@ -2241,7 +2276,7 @@ impl Ctl {
                 self.start_current(true);
             }
             None => {
-                self.toast("Cerco brani simili…");
+                self.toast(tr("Finding similar songs…", "Cerco brani simili…"));
                 self.maybe_fetch_radio_force(true);
             }
         }
@@ -2305,7 +2340,7 @@ impl Ctl {
             }
             st.original.push(t);
         }
-        self.toast(if next { "Riproduco dopo questo brano" } else { "Aggiunto alla coda" });
+        self.toast(if next { tr("Playing next", "Riproduco dopo questo brano") } else { tr("Added to queue", "Aggiunto alla coda") });
         self.render_queue();
     }
 
@@ -2313,7 +2348,7 @@ impl Ctl {
         let Some(t) = self.find_track(id) else { return };
         let svc = self.svc.clone();
         let tid = t.id.clone();
-        self.toast("Preparo la radio…");
+        self.toast(tr("Preparing the radio…", "Preparo la radio…"));
         self.rt.spawn(async move {
             let r = svc.yt.radio(&tid).await;
             ui(move |c| {
@@ -2464,7 +2499,7 @@ impl Ctl {
     fn toggle_shuffle(self: &Rc<Self>) {
         let on = !self.st.borrow().shuffle;
         self.set_shuffle(on);
-        self.toast(if on { "Riproduzione casuale attiva" } else { "Riproduzione casuale disattivata" });
+        self.toast(if on { tr("Shuffle on", "Riproduzione casuale attiva") } else { tr("Shuffle off", "Riproduzione casuale disattivata") });
     }
 
     fn toggle_repeat(self: &Rc<Self>) {
@@ -2472,7 +2507,7 @@ impl Ctl {
         self.st.borrow_mut().repeat_one = on;
         self.svc.db.set_setting("repeat_one", if on { "1" } else { "0" });
         self.with_app(|a| a.set_repeat_one(on));
-        self.toast(if on { "Ripeti questo brano" } else { "Ripetizione brano disattivata" });
+        self.toast(if on { tr("Repeat this song", "Ripeti questo brano") } else { tr("Repeat off", "Ripetizione brano disattivata") });
     }
 
     fn set_end_mode(self: &Rc<Self>, i: i32) {
@@ -2481,9 +2516,9 @@ impl Ctl {
         self.svc.db.set_setting("end_mode", m.as_str());
         self.with_app(|a| a.set_end_mode(m.index()));
         self.toast(match m {
-            EndMode::Restart => "A fine coda: ricomincia",
-            EndMode::Similar => "A fine coda: brani simili",
-            EndMode::Stop => "A fine coda: fermati",
+            EndMode::Restart => tr("When the queue ends: restart", "A fine coda: ricomincia"),
+            EndMode::Similar => tr("When the queue ends: similar songs", "A fine coda: brani simili"),
+            EndMode::Stop => tr("When the queue ends: stop", "A fine coda: fermati"),
         });
         self.maybe_fetch_radio();
         self.render_queue();
@@ -2744,12 +2779,12 @@ impl Ctl {
             tracks.into_iter().filter(|t| !st.downloaded.contains(&t.id) && !st.dl_queue.iter().any(|q| q.id == t.id)).collect()
         };
         if todo.is_empty() {
-            self.toast("Già scaricato");
+            self.toast(tr("Already downloaded", "Già scaricato"));
             return;
         }
         let n = todo.len();
         self.st.borrow_mut().dl_queue.extend(todo);
-        self.toast(if n == 1 { "Download avviato".to_string() } else { format!("Scarico {n} brani…") });
+        self.toast(if n == 1 { tr("Download started", "Download avviato").to_string() } else { tf!("Downloading {n} songs…", "Scarico {n} brani…") });
         self.run_downloads();
     }
 
@@ -2789,13 +2824,13 @@ impl Ctl {
                         c.refresh_flags();
                         let left = c.st.borrow().dl_queue.len();
                         if left == 0 {
-                            c.toast(format!("Scaricato: {}", next.title));
+                            c.toast(tf!("Downloaded: {}", "Scaricato: {}", next.title));
                             c.render_playlists();
                         }
                     }
                     Err(e) => {
                         log::warn!("download fallito: {e}");
-                        c.toast(format!("Download non riuscito: {}", next.title));
+                        c.toast(tf!("Download failed: {}", "Download non riuscito: {}", next.title));
                     }
                 }
                 c.run_downloads();
@@ -2861,7 +2896,7 @@ impl Ctl {
                 }
             }
         }
-        self.toast("Cache svuotata");
+        self.toast(tr("Cache cleared", "Cache svuotata"));
         self.update_settings_info();
     }
 
@@ -2870,12 +2905,17 @@ impl Ctl {
         let ram = sys::memory_usage();
         self.with_app(|a| {
             a.set_cache_size(ss(images::fmt_bytes(size)));
-            a.set_ram_text(ss(format!("memoria in uso: {}", images::fmt_bytes(ram))));
+            a.set_ram_text(ss(tf!("memory in use: {}", "memoria in uso: {}", images::fmt_bytes(ram))));
         });
     }
 }
 
 /// Fino a 4 copertine diverse (per i mosaici).
+fn accent_name(i: usize) -> &'static str {
+    const EN: [&str; 8] = ["Purple", "Blue", "Aqua", "Green", "Pink", "Orange", "Red", "Gold"];
+    tr(EN[i.min(7)], ACCENTS[i.min(ACCENTS.len() - 1)].0)
+}
+
 fn distinct_thumbs(tracks: &[Track]) -> Vec<String> {
     let mut seen: Vec<String> = Vec::new();
     for t in tracks {

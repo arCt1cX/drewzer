@@ -20,25 +20,25 @@ export component Tray inherits SystemTrayIcon {
     clicked => { root.open(); }
     Menu {
         MenuItem {
-            title: "Apri Drewzer";
+            title: @tr("Open Drewzer");
             activated => { root.open(); }
         }
         MenuSeparator { }
         MenuItem {
-            title: root.playing ? "Pausa" : "Riproduci";
+            title: root.playing ? @tr("Pause") : @tr("Play");
             activated => { root.play-pause(); }
         }
         MenuItem {
-            title: "Successivo";
+            title: @tr("Next");
             activated => { root.next(); }
         }
         MenuItem {
-            title: "Precedente";
+            title: @tr("Previous");
             activated => { root.prev(); }
         }
         MenuSeparator { }
         MenuItem {
-            title: "Esci";
+            title: @tr("Quit");
             activated => { root.quit(); }
         }
     }
@@ -214,14 +214,14 @@ export component AppWindow inherits Window {
                         }
                         NavButton {
                             y: (parent.height - self.height) / 2;
-                            text: "Esplora";
+                            text: @tr("Explore");
                             icon: @image-url("icons/compass.svg");
                             selected: App.page == 2;
                             clicked => { App.nav(2); }
                         }
                         NavButton {
                             y: (parent.height - self.height) / 2;
-                            text: "Libreria";
+                            text: @tr("Library");
                             icon: @image-url("icons/library.svg");
                             selected: App.page == 3;
                             clicked => { App.nav(3); }
@@ -322,7 +322,7 @@ export component AppWindow inherits Window {
                 padding: 24px;
                 spacing: 16px;
                 Text {
-                    text: "Nuova playlist";
+                    text: @tr("New playlist");
                     font-size: 20px;
                     font-weight: 800;
                     color: Theme.text;
@@ -336,7 +336,7 @@ export component AppWindow inherits Window {
                     name := TextInput {
                         x: 14px;
                         width: parent.width - 28px;
-                        text: "La mia playlist";
+                        text: @tr("My playlist");
                         font-size: 15px;
                         color: Theme.text;
                         vertical-alignment: center;
@@ -355,11 +355,11 @@ export component AppWindow inherits Window {
                     spacing: 10px;
                     alignment: end;
                     Pill {
-                        text: "Annulla";
+                        text: @tr("Cancel");
                         clicked => { App.dialog-open = false; }
                     }
                     Pill {
-                        text: "Crea";
+                        text: @tr("Create");
                         primary: true;
                         clicked => {
                             App.new-playlist(App.dialog-track, name.text);

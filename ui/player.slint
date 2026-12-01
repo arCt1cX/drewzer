@@ -286,14 +286,14 @@ component LyricsView inherits Rectangle {
             colorize: Theme.faint;
         }
         Text {
-            text: "Testo non disponibile";
+            text: @tr("Lyrics not available");
             font-size: 18px;
             font-weight: 700;
             color: Theme.text;
             horizontal-alignment: center;
         }
         Text {
-            text: "Per questo brano non abbiamo trovato il testo.";
+            text: @tr("We couldn't find lyrics for this song.");
             font-size: 13px;
             color: Theme.muted;
             horizontal-alignment: center;
@@ -334,7 +334,7 @@ component LyricsView inherits Rectangle {
                 }
             }
             if App.lyrics-source != "": Text {
-                text: "Testo: " + App.lyrics-source;
+                text: @tr("Lyrics: {}", App.lyrics-source);
                 font-size: 11px;
                 color: Theme.faint;
             }
@@ -379,7 +379,7 @@ export component PlayerView inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 Text {
-                    text: App.context-name != "" ? "IN RIPRODUZIONE DA" : "IN RIPRODUZIONE";
+                    text: App.context-name != "" ? @tr("PLAYING FROM") : @tr("NOW PLAYING");
                     font-size: 10.5px;
                     font-weight: 700;
                     letter-spacing: 1.2px;
@@ -503,12 +503,12 @@ export component PlayerView inherits Rectangle {
                                 spacing: 6px;
                                 horizontal-stretch: 1;
                                 Text {
-                                    text: "Quando la coda finisce";
+                                    text: @tr("When the queue ends");
                                     font-size: 11.5px;
                                     color: Theme.muted;
                                 }
                                 Segmented {
-                                    items: ["Ricomincia", "Brani simili", "Fermati"];
+                                    items: [@tr("Restart"), @tr("Similar songs"), @tr("Stop")];
                                     current: App.end-mode;
                                     item-h: 30px;
                                     picked(i) => { App.set-end-mode(i); }
@@ -537,7 +537,7 @@ export component PlayerView inherits Rectangle {
                     HorizontalLayout {
                         spacing: 8px;
                         alignment: start;
-                        for t[i] in ["Testo", "Coda"]: Rectangle {
+                        for t[i] in [@tr("Lyrics"), @tr("Queue")]: Rectangle {
                             width: tt.preferred-width + 34px;
                             height: 36px;
                             border-radius: 18px;
@@ -587,7 +587,7 @@ export component PlayerView inherits Rectangle {
                                         colorize: Theme.accent-hi;
                                     }
                                     Text {
-                                        text: "Poi continua con brani simili, in automatico";
+                                        text: @tr("Then it keeps going with similar songs, automatically");
                                         font-size: 12.5px;
                                         color: Theme.muted;
                                         vertical-alignment: center;

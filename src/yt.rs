@@ -1,6 +1,7 @@
 //! Servizio YouTube Music (rustypipe): ricerca, album, artisti, playlist,
 //! esplora, radio, testi e risoluzione degli stream audio.
 
+use crate::i18n::t as tr;
 use crate::model::{Card, CardKind, Track};
 use anyhow::{Result, anyhow};
 use rustypipe::client::{RustyPipe, RustyPipeQuery};
@@ -10,6 +11,7 @@ use std::path::Path;
 
 pub struct Yt {
     rp: RustyPipe,
+    country: Country,
     pub inner: Inner,
 }
 
@@ -102,8 +104,8 @@ fn album_type_it(t: &AlbumType) -> &'static str {
     match t {
         AlbumType::Album => "Album",
         AlbumType::Ep => "EP",
-        AlbumType::Single => "Singolo",
-        AlbumType::Audiobook => "Audiolibro",
+        AlbumType::Single => tr("Single", "Singolo"),
+        AlbumType::Audiobook => tr("Audiobook", "Audiolibro"),
         AlbumType::Show => "Podcast",
         _ => "Album",
     }
@@ -123,8 +125,8 @@ pub fn card_album(a: AlbumItem) -> Card {
 
 pub fn card_artist(a: ArtistItem) -> Card {
     let subtitle = match a.subscriber_count {
-        Some(n) => format!("Artista · {}", fmt_count(n)),
-        None => "Artista".into(),
+        Some(n) => tf!("Artist · {}", "Artista · {}", fmt_count(n)),
+        None => tr("Artist", "Artista").into(),
     };
     Card { kind: CardKind::Artist, thumb: best_thumb(&a.avatar, 300), id: a.id, title: a.name, subtitle, color: 0 }
 }
@@ -135,29 +137,32 @@ pub fn card_playlist(p: MusicPlaylistItem) -> Card {
         sub.push(c.name.clone());
     }
     if let Some(n) = p.track_count {
-        sub.push(format!("{n} brani"));
+        sub.push(tf!("{n} songs", "{n} brani"));
     }
     Card { kind: CardKind::Playlist, thumb: best_thumb(&p.thumbnail, 300), id: p.id, title: p.name, subtitle: sub.join(" · "), color: 0 }
 }
 
 pub fn fmt_count(n: u64) -> String {
     if n >= 1_000_000 {
-        format!("{:.1} Mln iscritti", n as f64 / 1e6).replace('.', ",")
+        tf!("{:.1}M subscribers", "{:.1} Mln iscritti", n as f64 / 1e6).replace('.', if crate::i18n::it() { "," } else { "." })
     } else if n >= 1000 {
-        format!("{} K iscritti", n / 1000)
+        tf!("{}K subscribers", "{} K iscritti", n / 1000)
     } else {
-        format!("{n} iscritti")
+        tf!("{n} subscribers", "{n} iscritti")
     }
 }
 
 impl Yt {
-    pub fn new(storage: &Path) -> Result<Self> {
+    pub fn new(storage: &Path, italian: bool, country_code: &str) -> Result<Self> {
+        let country: Country = serde_json::from_value(serde_json::json!(country_code.to_lowercase()))
+            .or_else(|_| serde_json::from_value(serde_json::json!(country_code.to_uppercase())))
+            .unwrap_or(if italian { Country::It } else { Country::Us });
         let rp = RustyPipe::builder()
             .storage_dir(storage)
-            .lang(Language::It)
-            .country(Country::It)
+            .lang(if italian { Language::It } else { Language::En })
+            .country(country)
             .build()?;
-        Ok(Self { rp, inner: Inner::new() })
+        Ok(Self { rp, country, inner: Inner::new() })
     }
 
     fn q(&self) -> RustyPipeQuery {
@@ -227,7 +232,7 @@ impl Yt {
             sub.push(y.to_string());
         }
         let total: u32 = a.tracks.iter().filter_map(|t| t.duration).sum();
-        sub.push(format!("{} brani · {}", a.tracks.len(), crate::model::fmt_total(total as u64)));
+        sub.push(tf!("{} songs · {}", "{} brani · {}", a.tracks.len(), crate::model::fmt_total(total as u64)));
         let album_name = a.name.clone();
         let album_id = a.id.clone();
         let cover_small = best_thumb(&a.cover, 226);
@@ -252,7 +257,7 @@ impl Yt {
     pub async fn artist(&self, id: &str) -> Result<ArtistPage> {
         let a = self.q().music_artist(id, false).await?;
         let thumb = best_thumb(&a.header_image, 500);
-        let subtitle = a.subscriber_count.map(fmt_count).unwrap_or_else(|| "Artista".into());
+        let subtitle = a.subscriber_count.map(fmt_count).unwrap_or_else(|| tr("Artist", "Artista").into());
         let mut albums = Vec::new();
         let mut singles = Vec::new();
         for al in a.albums {
@@ -283,7 +288,7 @@ impl Yt {
             sub.push(c.name.clone());
         }
         let n = p.track_count.unwrap_or(p.tracks.items.len() as u64);
-        sub.push(format!("{n} brani"));
+        sub.push(tf!("{n} songs", "{n} brani"));
         Ok(PlaylistPage { title: p.name, subtitle: sub.join(" · "), thumb, tracks: p.tracks.items.into_iter().map(track_from).collect() })
     }
 
@@ -296,7 +301,7 @@ impl Yt {
 
     pub async fn explore(&self) -> Explore {
         let q = self.q();
-        let (na, ch, ge) = tokio::join!(q.music_new_albums(), q.music_charts(Some(Country::It)), q.music_genres());
+        let (na, ch, ge) = tokio::join!(q.music_new_albums(), q.music_charts(Some(self.country)), q.music_genres());
         let mut ex = Explore { new_albums: vec![], top_tracks: vec![], trending: vec![], chart_playlists: vec![], moods: vec![], genres: vec![] };
         if let Ok(na) = na {
             ex.new_albums = na.into_iter().take(20).map(card_album).collect();

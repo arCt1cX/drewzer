@@ -57,7 +57,7 @@ export component HomePage inherits Page {
         VerticalLayout {
             spacing: 14px;
             alignment: start;
-            SectionTitle { text: "Le tue playlist"; }
+            SectionTitle { text: @tr("Your playlists"); }
             CardGrid {
                 cards: App.my-playlists;
                 min-card: 150px;
@@ -66,8 +66,8 @@ export component HomePage inherits Page {
         for s in App.home-shelves: ShelfView { shelf: s; }
         if App.home-shelves.length == 0: EmptyState {
             icon: @image-url("icons/search.svg");
-            title: "Inizia a cercare";
-            text: "Scrivi il nome di un brano, di un artista o di un album nella barra in alto. I brani che ascolti compariranno qui.";
+            title: @tr("Start searching");
+            text: @tr("Type the name of a song, an artist or an album in the bar above. The songs you play will show up here.");
         }
     }
 }
@@ -76,13 +76,13 @@ export component SearchPage inherits Page {
     Content {
         spacing: 22px;
         TabBar {
-            tabs: ["Brani", "Album", "Artisti", "Playlist", "Video e upload"];
+            tabs: [@tr("Songs"), @tr("Albums"), @tr("Artists"), @tr("Playlists"), @tr("Videos & uploads")];
             current: App.search-tab;
             picked(i) => { App.set-search-tab(i); }
         }
         if App.query == "": VerticalLayout {
             spacing: 14px;
-            if App.recent-searches.length > 0: SectionTitle { text: "Ricerche recenti"; }
+            if App.recent-searches.length > 0: SectionTitle { text: @tr("Recent searches"); }
             for q in App.recent-searches: Rectangle {
                 height: 44px;
                 border-radius: 10px;
@@ -114,8 +114,8 @@ export component SearchPage inherits Page {
             }
             if App.recent-searches.length == 0: EmptyState {
                 icon: @image-url("icons/search.svg");
-                title: "Cosa vuoi ascoltare?";
-                text: "Brani, album, artisti, playlist e anche video e upload non ufficiali.";
+                title: @tr("What do you want to listen to?");
+                text: @tr("Songs, albums, artists, playlists, and even unofficial videos and uploads.");
             }
         }
         if App.query != "" && App.search-loading: HorizontalLayout {
@@ -125,7 +125,7 @@ export component SearchPage inherits Page {
         }
         if App.query != "" && !App.search-loading && App.search-message != "": EmptyState {
             icon: @image-url("icons/search.svg");
-            title: "Nessun risultato";
+            title: @tr("No results");
             text: App.search-message;
         }
         if App.query != "" && !App.search-loading && (App.search-tab == 0 || App.search-tab == 4): TrackList {
@@ -141,7 +141,7 @@ export component SearchPage inherits Page {
 export component ExplorePage inherits Page {
     Content {
         Text {
-            text: "Esplora";
+            text: @tr("Explore");
             font-size: 34px;
             font-weight: 800;
             color: Theme.text;
@@ -159,7 +159,7 @@ export component ExplorePage inherits Page {
 export component LibraryPage inherits Page {
     Content {
         Text {
-            text: "La tua libreria";
+            text: @tr("Your library");
             font-size: 34px;
             font-weight: 800;
             color: Theme.text;
@@ -219,7 +219,7 @@ export component DetailPage inherits Rectangle {
                     alignment: end;
                     spacing: 10px;
                     Text {
-                        text: App.d-kind == "album" ? "ALBUM" : App.d-kind == "artist" ? "ARTISTA" : App.d-kind == "genre" ? "MOOD E GENERI" : "PLAYLIST";
+                        text: App.d-kind == "album" ? @tr("ALBUM") : App.d-kind == "artist" ? @tr("ARTIST") : App.d-kind == "genre" ? @tr("MOODS & GENRES") : @tr("PLAYLIST");
                         font-size: 11.5px;
                         font-weight: 700;
                         letter-spacing: 1.2px;
@@ -271,7 +271,7 @@ export component DetailPage inherits Rectangle {
                         alignment: start;
                         padding-top: 8px;
                         if App.d-tracks.length > 0: Pill {
-                            text: "Riproduci";
+                            text: @tr("Play");
                             primary: true;
                             has-icon: true;
                             icon: @image-url("icons/play.svg");
@@ -279,14 +279,14 @@ export component DetailPage inherits Rectangle {
                             clicked => { App.play-detail(false); }
                         }
                         if App.d-tracks.length > 1: Pill {
-                            text: "Casuale";
+                            text: @tr("Shuffle");
                             has-icon: true;
                             icon: @image-url("icons/shuffle.svg");
                             h: 46px;
                             clicked => { App.play-detail(true); }
                         }
                         if App.d-tracks.length > 0 && App.d-kind != "downloads": Pill {
-                            text: "Scarica";
+                            text: @tr("Download");
                             has-icon: true;
                             icon: @image-url("icons/download.svg");
                             h: 46px;
@@ -312,10 +312,10 @@ export component DetailPage inherits Rectangle {
             }
             if !App.d-loading && App.d-error != "": EmptyState {
                 icon: @image-url("icons/note.svg");
-                title: "Ops";
+                title: @tr("Oops");
                 text: App.d-error;
             }
-            if !App.d-loading && App.d-tracks.length > 0 && App.d-kind == "artist": SectionTitle { text: "Brani popolari"; }
+            if !App.d-loading && App.d-tracks.length > 0 && App.d-kind == "artist": SectionTitle { text: @tr("Popular songs"); }
             if !App.d-loading && App.d-tracks.length > 0: TrackList {
                 tracks: App.d-tracks;
                 list: "detail";
@@ -325,8 +325,8 @@ export component DetailPage inherits Rectangle {
             }
             if !App.d-loading && App.d-tracks.length == 0 && App.d-shelves.length == 0 && App.d-error == "" && (App.d-kind == "local" || App.d-kind == "liked" || App.d-kind == "downloads"): EmptyState {
                 icon: App.d-kind == "liked" ? @image-url("icons/heart.svg") : App.d-kind == "downloads" ? @image-url("icons/download.svg") : @image-url("icons/playlist-add.svg");
-                title: App.d-kind == "liked" ? "Ancora nessun preferito" : App.d-kind == "downloads" ? "Nessun brano scaricato" : "Playlist vuota";
-                text: App.d-kind == "liked" ? "Tocca il cuore su un brano per ritrovarlo qui." : App.d-kind == "downloads" ? "Scarica brani, album o playlist per ascoltarli anche offline." : "Usa il menu … su un brano e scegli questa playlist.";
+                title: App.d-kind == "liked" ? @tr("No favorites yet") : App.d-kind == "downloads" ? @tr("No downloaded songs") : @tr("Empty playlist");
+                text: App.d-kind == "liked" ? @tr("Tap the heart on a song to find it here.") : App.d-kind == "downloads" ? @tr("Download songs, albums or playlists to listen offline.") : @tr("Use the … menu on a song and pick this playlist.");
             }
             for s in App.d-shelves: ShelfView { shelf: s; }
         }
@@ -390,7 +390,7 @@ component SettingRow inherits HorizontalLayout {
 export component SettingsPage inherits Page {
     Content {
         Text {
-            text: "Impostazioni";
+            text: @tr("Settings");
             font-size: 34px;
             font-weight: 800;
             color: Theme.text;
@@ -400,9 +400,9 @@ export component SettingsPage inherits Page {
             VerticalLayout {
                 padding: 26px;
                 spacing: 18px;
-                SectionTitle { text: "Aspetto"; }
+                SectionTitle { text: @tr("Appearance"); }
                 Text {
-                    text: "Il colore principale dell'app: pulsanti, cursori, brano in riproduzione.";
+                    text: @tr("The app's main color: buttons, sliders, the song that's playing.");
                     font-size: 13px;
                     color: Theme.muted;
                     wrap: word-wrap;
@@ -464,7 +464,7 @@ export component SettingsPage inherits Page {
                         colorize: Theme.accent-hi;
                         y: (parent.height - self.height) / 2;
                     }
-                    SectionTitle { text: "Equalizzatore"; vertical-alignment: center; }
+                    SectionTitle { text: @tr("Equalizer"); vertical-alignment: center; }
                     Rectangle { horizontal-stretch: 1; }
                     Toggle {
                         y: (parent.height - self.height) / 2;
@@ -473,7 +473,7 @@ export component SettingsPage inherits Page {
                     }
                 }
                 Text {
-                    text: "Scegli un preset o muovi i cursori come vuoi: a sinistra i bassi, a destra gli alti. Doppio clic su un cursore per riportarlo a zero.";
+                    text: @tr("Pick a preset or move the sliders however you like: bass on the left, treble on the right. Double-click a slider to reset it.");
                     font-size: 13px;
                     color: Theme.muted;
                     wrap: word-wrap;
@@ -509,21 +509,32 @@ export component SettingsPage inherits Page {
             VerticalLayout {
                 padding: 26px;
                 spacing: 22px;
-                SectionTitle { text: "Riproduzione"; }
+                SectionTitle { text: @tr("Playback"); }
                 SettingRow {
-                    title: "Quando la coda finisce";
-                    text: "Vale per playlist, album e ricerche. Resta salvato anche quando chiudi l'app.";
+                    title: @tr("When the queue ends");
+                    text: @tr("Applies to playlists, albums and searches. It's remembered even after you close the app.");
                     Segmented {
                         width: 340px;
                         y: (parent.height - self.height) / 2;
-                        items: ["Ricomincia", "Brani simili", "Fermati"];
+                        items: [@tr("Restart"), @tr("Similar songs"), @tr("Stop")];
                         current: App.end-mode;
                         picked(i) => { App.set-end-mode(i); }
                     }
                 }
                 SettingRow {
-                    title: "Continua in background";
-                    text: "Chiudendo la finestra la musica continua e Drewzer resta vicino all'orologio, usando pochissima memoria.";
+                    title: @tr("Language");
+                    text: @tr("The app's language. Automatic based on Windows, or pick one.");
+                    Segmented {
+                        width: 340px;
+                        y: (parent.height - self.height) / 2;
+                        items: [@tr("Automatic"), "English", "Italiano"];
+                        current: App.lang-index;
+                        picked(i) => { App.set-lang(i); }
+                    }
+                }
+                SettingRow {
+                    title: @tr("Keep playing in the background");
+                    text: @tr("When you close the window the music keeps playing and Drewzer stays next to the clock, using very little memory.");
                     Toggle {
                         y: (parent.height - self.height) / 2;
                         on: App.close-to-tray;
@@ -536,21 +547,21 @@ export component SettingsPage inherits Page {
             VerticalLayout {
                 padding: 26px;
                 spacing: 22px;
-                SectionTitle { text: "Spazio e dati"; }
+                SectionTitle { text: @tr("Storage and data"); }
                 SettingRow {
-                    title: "Cache (brani e copertine)";
-                    text: App.cache-size + " · i brani ascoltati restano in cache per ripartire subito.";
+                    title: @tr("Cache (songs and covers)");
+                    text: @tr("{} · songs you play stay cached so they start instantly.", App.cache-size);
                     Pill {
-                        text: "Svuota";
+                        text: @tr("Clear");
                         y: (parent.height - self.height) / 2;
                         clicked => { App.clear-cache(); }
                     }
                 }
                 SettingRow {
-                    title: "Cartella dati";
+                    title: @tr("Data folder");
                     text: App.data-dir;
                     Pill {
-                        text: "Apri";
+                        text: @tr("Open");
                         y: (parent.height - self.height) / 2;
                         clicked => { App.open-data-folder(); }
                     }
@@ -558,7 +569,7 @@ export component SettingsPage inherits Page {
             }
         }
         Text {
-            text: "Drewzer 0.1 · musica da YouTube Music · testi da LRCLIB · " + App.ram-text;
+            text: @tr("Drewzer 0.1 · music from YouTube Music · lyrics from LRCLIB · {}", App.ram-text);
             font-size: 12px;
             color: Theme.faint;
         }

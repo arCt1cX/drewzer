@@ -157,6 +157,7 @@ export global App {
     in property <[color]> accents;
     in property <[string]> accent-names;
     in property <int> accent-index: 0;
+    in property <int> lang-index: 0;
     in property <string> cache-size;
     in property <string> data-dir;
     in property <string> ram-text;
@@ -221,6 +222,7 @@ export global App {
     callback set-eq-enabled(bool);
     callback set-close-to-tray(bool);
     callback set-accent(int);
+    callback set-lang(int);
     callback clear-cache();
     callback open-data-folder();
 }

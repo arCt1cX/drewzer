@@ -5,19 +5,20 @@ pub const MAX_DB: f32 = 12.0;
 
 pub struct Preset {
     pub name: &'static str,
+    pub en: &'static str,
     pub gains: [f32; 10],
 }
 
 pub const PRESETS: &[Preset] = &[
-    Preset { name: "Normale", gains: [0.0; 10] },
-    Preset { name: "Bassi potenti", gains: [6.5, 5.5, 4.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.5, 1.0] },
-    Preset { name: "Rap / Trap", gains: [5.5, 5.0, 3.0, 0.5, -1.0, 0.0, 1.5, 2.5, 2.0, 2.0] },
-    Preset { name: "Voce", gains: [-2.0, -1.5, -0.5, 1.0, 3.0, 3.5, 3.0, 1.5, 0.0, -1.0] },
-    Preset { name: "Acustico", gains: [2.0, 1.5, 1.0, 0.5, 1.0, 1.0, 1.5, 2.0, 1.5, 1.0] },
-    Preset { name: "Elettronica", gains: [4.5, 4.0, 1.5, 0.0, -2.0, 1.5, 0.5, 1.5, 4.0, 4.5] },
-    Preset { name: "Rock", gains: [4.5, 3.5, 2.0, 0.5, -1.0, -0.5, 1.0, 2.5, 3.5, 4.0] },
-    Preset { name: "Notte (soft)", gains: [1.5, 1.0, 0.5, 0.0, 0.0, -0.5, -1.5, -2.5, -3.5, -4.0] },
-    Preset { name: "Alti brillanti", gains: [0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 1.5, 3.0, 4.5, 5.5] },
+    Preset { name: "Normale", en: "Flat", gains: [0.0; 10] },
+    Preset { name: "Bassi potenti", en: "Bass boost", gains: [6.5, 5.5, 4.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.5, 1.0] },
+    Preset { name: "Rap / Trap", en: "Rap / Trap", gains: [5.5, 5.0, 3.0, 0.5, -1.0, 0.0, 1.5, 2.5, 2.0, 2.0] },
+    Preset { name: "Voce", en: "Vocal", gains: [-2.0, -1.5, -0.5, 1.0, 3.0, 3.5, 3.0, 1.5, 0.0, -1.0] },
+    Preset { name: "Acustico", en: "Acoustic", gains: [2.0, 1.5, 1.0, 0.5, 1.0, 1.0, 1.5, 2.0, 1.5, 1.0] },
+    Preset { name: "Elettronica", en: "Electronic", gains: [4.5, 4.0, 1.5, 0.0, -2.0, 1.5, 0.5, 1.5, 4.0, 4.5] },
+    Preset { name: "Rock", en: "Rock", gains: [4.5, 3.5, 2.0, 0.5, -1.0, -0.5, 1.0, 2.5, 3.5, 4.0] },
+    Preset { name: "Notte (soft)", en: "Night (soft)", gains: [1.5, 1.0, 0.5, 0.0, 0.0, -0.5, -1.5, -2.5, -3.5, -4.0] },
+    Preset { name: "Alti brillanti", en: "Bright treble", gains: [0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 1.5, 3.0, 4.5, 5.5] },
 ];
 
 #[derive(Clone, Copy, Default)]

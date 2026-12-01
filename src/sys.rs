@@ -64,6 +64,23 @@ pub fn mixer_session() -> Option<(f32, bool, f32)> {
     None
 }
 
+/// (lingua, paese) di Windows, es. ("it", "IT"). Default ("en", "US").
+pub fn system_locale() -> (String, String) {
+    #[cfg(windows)]
+    unsafe {
+        let mut buf = [0u16; 85];
+        let n = windows::Win32::Globalization::GetUserDefaultLocaleName(&mut buf);
+        if n > 1 {
+            let s = String::from_utf16_lossy(&buf[..(n as usize - 1)]);
+            let mut it = s.split('-');
+            let lang = it.next().unwrap_or("en").to_lowercase();
+            let country = s.rsplit('-').next().filter(|c| c.len() == 2).unwrap_or("US").to_uppercase();
+            return (lang, country);
+        }
+    }
+    ("en".into(), "US".into())
+}
+
 pub fn local_hour() -> u32 {
     #[cfg(windows)]
     unsafe {
