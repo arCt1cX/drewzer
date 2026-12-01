@@ -203,6 +203,8 @@ pub struct State {
     dl_running: bool,
 
     img_cache: HashMap<String, (Image, u32, u64)>,
+    years: HashMap<String, u16>,
+    years_pending: HashSet<String>,
     img_pending: HashSet<String>,
     img_tick: u64,
     img_bytes: u64,
@@ -227,6 +229,8 @@ pub struct Ctl {
     logo: Image,
     timer: slint::Timer,
     hidden_timer: slint::Timer,
+    media: RefCell<Option<crate::media::Media>>,
+    media_track: RefCell<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -294,6 +298,7 @@ pub fn run() -> anyhow::Result<()> {
     }
 
     ctl.create_tray();
+    ctl.create_media_keys();
     ctl.show_window();
     ctl.start_timer();
     ctl.load_home();
@@ -318,8 +323,13 @@ pub fn run() -> anyhow::Result<()> {
 
     slint::run_event_loop_until_quit()?;
     ctl.save_state();
-    drop(rt);
-    Ok(())
+    // chiusura ordinata: prima i controlli multimediali e l'audio, poi l'uscita
+    if let Some(m) = ctl.media.borrow_mut().take() {
+        m.close();
+    }
+    ctl.eng.shutdown(Duration::from_millis(1500));
+    rt.shutdown_timeout(Duration::from_millis(500));
+    std::process::exit(0);
 }
 
 impl Ctl {
@@ -388,6 +398,8 @@ impl Ctl {
             dl_queue: vec![],
             dl_running: false,
             img_cache: HashMap::new(),
+            years: HashMap::new(),
+            years_pending: HashSet::new(),
             img_pending: HashSet::new(),
             img_tick: 0,
             img_bytes: 0,
@@ -409,6 +421,8 @@ impl Ctl {
             logo,
             timer: slint::Timer::default(),
             hidden_timer: slint::Timer::default(),
+            media: RefCell::new(None),
+            media_track: RefCell::new(String::new()),
         }
     }
 
@@ -422,30 +436,28 @@ impl Ctl {
 
     /// Giro automatico delle pagine (per screenshot di controllo).
     fn tour_step(self: &Rc<Self>, n: u32) {
+        if n == 1 {
+            // test muti: non disturbare chi sta usando il PC
+            self.set_volume(0.0);
+        }
         if n == 1 && std::env::args().any(|a| a == "--en") {
             self.set_lang(1);
         }
         match n {
             2 => self.search_now("juice wrld".into()),
             6 => self.play_in("search", 0),
-            9 => self.nav_page(5),
-            13 => {
-                self.nav_page(0);
-                self.with_app(|a| a.set_player_open(true));
+            8 => self.nav_page(0),
+            11 => {
+                let id = self.playing_id();
+                self.go_album(&id);
             }
-            17 => {
-                self.with_app(|a| a.set_player_open(false));
-                let g = {
-                    let st = self.st.borrow();
-                    st.explore_shelves.iter().find_map(|s| match &s.data {
-                        ShelfData::Genres(c) => c.first().map(|c| c.id.clone()),
-                        _ => None,
-                    })
-                };
-                if let Some(id) = g {
-                    self.go(Nav::Detail(CardKind::Genre, id));
-                }
+            15 => {
+                self.with_app(|a| {
+                    a.set_right_tab(1);
+                    a.set_player_open(true);
+                });
             }
+            19 => self.with_app(|a| a.set_player_open(false)),
             22 => {
                 self.eng.stop();
                 let _ = slint::quit_event_loop();
@@ -470,7 +482,9 @@ impl Ctl {
         if n % 3 == 0 {
             self.selftest_log(format!("   dispositivo: {dev} | mixer Windows (volume, muto, picco): {:?}", sys::mixer_session()));
         }
+        self.selftest_log(format!("   motore: {}", self.eng.debug_state()));
         match n {
+            1 => self.set_volume(0.0),
             2 => self.search_now("sfera ebbasta".into()),
             6 => {
                 let k = self.st.borrow().lists.get("search").map(|l| l.len()).unwrap_or(0);
@@ -485,6 +499,22 @@ impl Ctl {
                     self.selftest_log(format!("playlist di prova: brani dopo l'aggiunta = {n} (atteso 1)"));
                     let _ = self.svc.db.delete_playlist(pl);
                 }
+            }
+            11 => {
+                let ids = |c: &Ctl| c.st.borrow().queue.iter().take(5).map(|t| t.title.clone()).collect::<Vec<_>>();
+                self.selftest_log(format!("tasti multimediali attivi: {}", self.media.borrow().is_some()));
+                self.selftest_log(format!("coda prima: {:?} (qpos {})", ids(self), self.st.borrow().qpos));
+                self.move_queue(4, -2);
+                self.move_queue(2, 1);
+                self.selftest_log(format!("coda dopo [4 -> subito dopo, 2 -> giu]: {:?}", ids(self)));
+            }
+            12 => {
+                let mixes = self.mix_defs();
+                self.selftest_log(format!("mix generati: {:?}", mixes.iter().map(|m| (m.1.clone(), m.2.clone(), m.4.len())).collect::<Vec<_>>()));
+                let y = self.st.borrow().cur.clone().and_then(|t| self.year_of(&t));
+                self.selftest_log(format!("anno brano in riproduzione: {y:?}"));
+                let n_years = self.st.borrow().years.values().filter(|y| **y > 0).count();
+                self.selftest_log(format!("album con anno trovato (ricerca): {n_years}"));
             }
             14 => {
                 self.selftest_log("seek a 60s".into());
@@ -566,11 +596,40 @@ impl Ctl {
         *self.tray.borrow_mut() = Some(t);
     }
 
+    fn create_media_keys(self: &Rc<Self>) {
+        let m = crate::media::Media::new(|b| {
+            ui(move |c| {
+                use crate::media::Button;
+                let playing = c.st.borrow().playing;
+                match b {
+                    Button::Play if !playing => c.play_pause(),
+                    Button::Pause | Button::Stop if playing => c.play_pause(),
+                    Button::Toggle => c.play_pause(),
+                    Button::Next => c.next(true),
+                    Button::Previous => c.prev(),
+                    _ => {}
+                }
+            })
+        });
+        *self.media.borrow_mut() = m;
+    }
+
     fn update_tray(&self) {
         let st = self.st.borrow();
         if let Some(t) = self.tray.borrow().as_ref() {
             t.set_playing(st.playing);
             t.set_now(st.cur.as_ref().map(|c| ss(format!("{} — {}", c.title, c.artists))).unwrap_or_default());
+        }
+        if let Some(m) = self.media.borrow().as_ref() {
+            if let Some(cur) = st.cur.as_ref() {
+                if *self.media_track.borrow() != cur.id {
+                    *self.media_track.borrow_mut() = cur.id.clone();
+                    m.set_track(&cur.title, &cur.artists, cur.album.as_deref().unwrap_or(""), &cur.thumb_big());
+                }
+                m.set_playing(st.playing);
+            } else {
+                m.set_stopped();
+            }
         }
     }
 
@@ -744,6 +803,8 @@ impl Ctl {
         cb!(on_set_end_mode, |c, i: i32| c.set_end_mode(i));
         cb!(on_jump_queue, |c, i: i32| c.jump_queue(i as usize));
         cb!(on_remove_queue, |c, i: i32| c.remove_queue(i as usize));
+        cb!(on_move_queue, |c, i: i32, d: i32| c.move_queue(i as usize, d));
+        cb!(on_save_detail_as_playlist, |c| c.save_detail_as_playlist());
         cb!(on_seek_lyric, |c, i: i32| c.seek_lyric(i));
         cb!(on_np_like, |c| {
             let id = c.st.borrow().cur.as_ref().map(|t| t.id.clone());
@@ -1015,6 +1076,7 @@ impl Ctl {
             artists: ss(&t.artists),
             album: ss(t.album.as_deref().unwrap_or("")),
             duration: ss(fmt_duration(t.duration)),
+            year: ss(self.year_of(t).map(|y| y.to_string()).unwrap_or_default()),
             has_cover: img.is_some(),
             cover: img.unwrap_or_default(),
             cover_url: ss(Self::img_key(&t.thumb, SZ_ROW)),
@@ -1042,8 +1104,87 @@ impl Ctl {
         }
     }
 
-    fn playing_id(&self) -> String {
-        self.st.borrow().cur.as_ref().map(|t| t.id.clone()).unwrap_or_default()
+    /// Anno di un brano: il suo, oppure quello del suo album (se già noto).
+    fn year_of(&self, t: &Track) -> Option<u16> {
+        if t.year > 0 {
+            return Some(t.year);
+        }
+        let st = self.st.borrow();
+        t.album_id.as_ref().and_then(|a| st.years.get(a)).copied().filter(|y| *y > 0)
+    }
+
+    /// Recupera in background l'anno degli album dei brani che non lo hanno.
+    fn enrich_years(self: &Rc<Self>, tracks: &[Track]) {
+        let ids: Vec<String> = {
+            let mut st = self.st.borrow_mut();
+            let mut v = Vec::new();
+            for t in tracks {
+                if t.year > 0 || t.is_video {
+                    continue;
+                }
+                if let Some(a) = &t.album_id {
+                    if !st.years.contains_key(a) && !st.years_pending.contains(a) && !v.contains(a) {
+                        v.push(a.clone());
+                    }
+                }
+                if v.len() >= 15 {
+                    break;
+                }
+            }
+            for a in &v {
+                st.years_pending.insert(a.clone());
+            }
+            v
+        };
+        if ids.is_empty() {
+            return;
+        }
+        let svc = self.svc.clone();
+        self.rt.spawn(async move {
+            let futs = ids.iter().map(|id| svc.yt.album_year(id));
+            let res = futures_util::future::join_all(futs).await;
+            let found: Vec<(String, u16)> = ids.into_iter().zip(res).map(|(id, y)| (id, y.unwrap_or(0))).collect();
+            for (id, y) in &found {
+                if *y > 0 {
+                    svc.db.set_album_year(id, *y);
+                }
+            }
+            ui(move |c| c.apply_years(found));
+        });
+    }
+
+    fn apply_years(self: &Rc<Self>, found: Vec<(String, u16)>) {
+        let models = {
+            let mut st = self.st.borrow_mut();
+            for (id, y) in &found {
+                st.years_pending.remove(id);
+                st.years.insert(id.clone(), *y);
+            }
+            st.models.all_tracks.retain(|w| w.strong_count() > 0);
+            st.models.all_tracks.clone()
+        };
+        for m in models.iter().filter_map(|w| w.upgrade()) {
+            for i in 0..m.row_count() {
+                if let Some(mut r) = m.row_data(i) {
+                    if !r.year.is_empty() {
+                        continue;
+                    }
+                    let t = self.st.borrow().reg.get(r.id.as_str()).cloned();
+                    if let Some(y) = t.and_then(|t| self.year_of(&t)) {
+                        r.year = ss(y.to_string());
+                        m.set_row_data(i, r);
+                    }
+                }
+            }
+        }
+        let cur = self.st.borrow().cur.clone();
+        if let Some(t) = cur {
+            let y = self.year_of(&t).map(|y| y.to_string()).unwrap_or_default();
+            self.with_app(|a| a.set_np_year(ss(y)));
+        }
+    }
+
+    fn playing_id(&self) -> String {        self.st.borrow().cur.as_ref().map(|t| t.id.clone()).unwrap_or_default()
     }
 
     fn register(&self, tracks: &[Track]) {
@@ -1262,11 +1403,119 @@ impl Ctl {
         }
     }
 
+    // -----------------------------------------------------------------------
+    // Mix personali (dai tuoi ascolti, senza account)
+    // -----------------------------------------------------------------------
+
+    /// Mix disponibili: (id, titolo, sottotitolo, brano seme, tuoi brani da mescolare).
+    fn mix_defs(&self) -> Vec<(String, String, String, Track, Vec<Track>)> {
+        let played = self.svc.db.played_with_counts(400);
+        let liked = self.svc.db.liked_tracks().unwrap_or_default();
+        let first = |a: &str| a.split([',', '&']).next().unwrap_or("").trim().to_lowercase();
+        // ascolti totali per artista principale
+        let mut by_artist: Vec<(String, String, i64, Track)> = Vec::new();
+        for (t, n) in &played {
+            // i video/upload hanno come "artista" il canale (spesso di fan): non usarli come seme
+            if t.is_video || t.artists.is_empty() {
+                continue;
+            }
+            let key = first(&t.artists);
+            if key.is_empty() {
+                continue;
+            }
+            match by_artist.iter_mut().find(|x| x.0 == key) {
+                Some(x) => x.2 += n,
+                None => by_artist.push((key, t.artists.split(',').next().unwrap_or("").trim().to_string(), *n, t.clone())),
+            }
+        }
+        for t in &liked {
+            let key = first(&t.artists);
+            if let Some(x) = by_artist.iter_mut().find(|x| x.0 == key) {
+                x.2 += 2;
+            }
+        }
+        by_artist.sort_by(|a, b| b.2.cmp(&a.2));
+        let mut out = Vec::new();
+        for (i, (key, name, total, seed)) in by_artist.into_iter().take(3).enumerate() {
+            if total < 2 {
+                break;
+            }
+            let mine: Vec<Track> = played
+                .iter()
+                .map(|x| &x.0)
+                .chain(liked.iter())
+                .filter(|t| first(&t.artists) == key)
+                .cloned()
+                .collect();
+            out.push((
+                format!("a{i}:{}", seed.id),
+                tf!("Your Mix {}", "Il tuo mix {}", i + 1),
+                tf!("{name} and similar artists", "{name} e artisti simili"),
+                seed,
+                mine,
+            ));
+        }
+        if liked.len() >= 3 {
+            let i = (self.st.borrow_mut().rng.next() % liked.len() as u64) as usize;
+            let seed = liked[i].clone();
+            out.push((
+                format!("f:{}", seed.id),
+                tr("Favorites Mix", "Mix preferiti").to_string(),
+                tr("Your hearts and songs like them", "I tuoi cuori e brani simili").to_string(),
+                seed,
+                liked.clone(),
+            ));
+        }
+        out
+    }
+
+    fn mix_cards(&self) -> Vec<Card> {
+        self.mix_defs()
+            .into_iter()
+            .map(|(id, title, sub, seed, _)| Card { kind: CardKind::Mix, id, title, subtitle: sub, thumb: seed.thumb_big(), color: 0 })
+            .collect()
+    }
+
+    /// Radio di YouTube dal brano seme + i tuoi brani mescolati dentro.
+    fn blend(seed: &Track, radio: Vec<Track>, mine: &[Track], rng_seed: u64) -> Vec<Track> {
+        let mut rng = Rng(rng_seed | 1);
+        let mut out: Vec<Track> = vec![seed.clone()];
+        let mut seen: HashSet<String> = HashSet::from([seed.id.clone()]);
+        let mut mine: Vec<Track> = mine.iter().filter(|t| t.id != seed.id).cloned().collect();
+        rng.shuffle(&mut mine);
+        let mut mi = mine.into_iter().filter(|t| !t.id.is_empty());
+        let mut k = 0;
+        for t in radio {
+            if !seen.insert(t.id.clone()) {
+                continue;
+            }
+            out.push(t);
+            k += 1;
+            // uno dei tuoi brani ogni 3 della radio (come fa YouTube con quelli che conosci)
+            if k % 3 == 0 {
+                for m in mi.by_ref() {
+                    if seen.insert(m.id.clone()) {
+                        out.push(m);
+                        break;
+                    }
+                }
+            }
+            if out.len() >= 60 {
+                break;
+            }
+        }
+        out
+    }
+
     fn load_home(self: &Rc<Self>) {
         let db = &self.svc.db;
         let recent = db.recent(10).unwrap_or_default();
         let most = db.most_played(10).unwrap_or_default();
         let mut shelves = Vec::new();
+        let mixes = self.mix_cards();
+        if !mixes.is_empty() {
+            shelves.push(ShelfDef { title: tr("Your mixes", "I tuoi mix").into(), data: ShelfData::Cards(mixes) });
+        }
         if !recent.is_empty() {
             shelves.push(ShelfDef { title: tr("Recently played", "Ascoltati di recente").into(), data: ShelfData::Tracks("home:recent".into(), recent) });
         }
@@ -1493,6 +1742,8 @@ impl Ctl {
                     }
                 }
                 c.render_search();
+                let found = c.st.borrow().lists.get("search").cloned().unwrap_or_default();
+                c.enrich_years(&found);
             });
         });
     }
@@ -1578,6 +1829,27 @@ impl Ctl {
                 self.set_detail(DetailView { title: name, subtitle: tf!("Your playlist · {} songs · {}", "La tua playlist · {} brani · {}", t.len(), fmt_total(total)), tracks: t, loading: false, mosaic, ..base });
                 return;
             }
+            CardKind::Mix => {
+                let Some((_, title, sub, seed, mine)) = self.mix_defs().into_iter().find(|m| m.0 == id) else {
+                    self.set_detail(DetailView { loading: false, error: tr("This mix is no longer available.", "Questo mix non è più disponibile.").into(), ..base });
+                    return;
+                };
+                self.set_detail(DetailView { title: title.clone(), subtitle: sub.clone(), thumb: seed.thumb_big(), ..base.clone() });
+                let svc = self.svc.clone();
+                let rs = self.st.borrow_mut().rng.next();
+                self.rt.spawn(async move {
+                    let radio = svc.yt.radio(&seed.id).await.unwrap_or_default();
+                    let tracks = Ctl::blend(&seed, radio, &mine, rs);
+                    ui(move |c| {
+                        if c.st.borrow().detail_gen != tok {
+                            return;
+                        }
+                        let n = tracks.len();
+                        c.set_detail(DetailView { title, subtitle: tf!("{sub} · {n} songs", "{sub} · {n} brani"), thumb: seed.thumb_big(), tracks, loading: false, ..base });
+                    });
+                });
+                return;
+            }
             _ => {}
         }
         self.set_detail(base);
@@ -1637,6 +1909,7 @@ impl Ctl {
     }
 
     fn set_detail(self: &Rc<Self>, d: DetailView) {
+        self.enrich_years(&d.tracks);
         self.st.borrow_mut().detail = Some(d);
         self.render_detail();
     }
@@ -1723,6 +1996,18 @@ impl Ctl {
             }
             _ => None,
         };
+        if k == CardKind::Mix {
+            let Some((_, title, _, seed, mine)) = self.mix_defs().into_iter().find(|m| m.0 == id) else { return };
+            self.toast(tr("Starting…", "Avvio…"));
+            let svc = self.svc.clone();
+            let rs = self.st.borrow_mut().rng.next();
+            self.rt.spawn(async move {
+                let radio = svc.yt.radio(&seed.id).await.unwrap_or_default();
+                let tracks = Ctl::blend(&seed, radio, &mine, rs);
+                ui(move |c| c.play_tracks(tracks, 0, title));
+            });
+            return;
+        }
         if let Some((tracks, name)) = local {
             if tracks.is_empty() {
                 self.toast(tr("The playlist is empty", "La playlist è vuota"));
@@ -1977,6 +2262,7 @@ impl Ctl {
         self.render_queue();
         self.refresh_flags();
         self.update_tray();
+        self.enrich_years(std::slice::from_ref(&t));
         self.fetch_lyrics(&t);
         self.maybe_fetch_radio();
 
@@ -2323,6 +2609,60 @@ impl Ctl {
         self.render_queue();
     }
 
+    /// Sposta un brano della coda: delta -1 su, +1 giù, -2 subito dopo quello in corso.
+    fn move_queue(self: &Rc<Self>, i: usize, delta: i32) {
+        {
+            let mut st = self.st.borrow_mut();
+            let n = st.queue.len();
+            if i >= n || i == st.qpos {
+                return;
+            }
+            let q = st.qpos;
+            // posizione finale nella lista dopo lo spostamento
+            let to = match delta {
+                -2 => {
+                    if i > q { q + 1 } else { q }
+                }
+                -1 => i.saturating_sub(1),
+                _ => (i + 1).min(n - 1),
+            };
+            if to == i {
+                return;
+            }
+            let t = st.queue.remove(i);
+            st.queue.insert(to, t);
+            // aggiorna l'indice del brano in riproduzione
+            if i < q && to >= q {
+                st.qpos -= 1;
+            } else if i > q && to <= q {
+                st.qpos += 1;
+            }
+            // il prefetch del "prossimo" potrebbe non essere più valido
+            st.prefetch = None;
+        }
+        if delta == -2 {
+            self.toast(tr("Playing next", "Riproduco dopo questo brano"));
+        }
+        self.render_queue();
+    }
+
+    /// Copia l'album / la playlist aperta in una nuova playlist locale.
+    fn save_detail_as_playlist(self: &Rc<Self>) {
+        let Some(d) = self.st.borrow().detail.clone() else { return };
+        if d.tracks.is_empty() {
+            return;
+        }
+        let Ok(pl) = self.svc.db.create_playlist(&d.title) else { return };
+        let mut n = 0;
+        for t in &d.tracks {
+            if self.svc.db.add_to_playlist(pl, t).unwrap_or(false) {
+                n += 1;
+            }
+        }
+        self.render_playlists();
+        self.toast(tf!("Saved \"{}\" to your playlists ({n} songs)", "Salvata \"{}\" nelle tue playlist ({n} brani)", d.title));
+    }
+
     fn add_queue(self: &Rc<Self>, id: &str, next: bool) {
         let Some(t) = self.find_track(id) else { return };
         let empty = self.st.borrow().queue.is_empty();
@@ -2382,15 +2722,29 @@ impl Ctl {
             return;
         }
         self.st.borrow_mut().radio_for = seed.clone();
+        // i tuoi brani (preferiti e più ascoltati) degli artisti in coda, da mescolare alla radio
+        let (seed_track, mine, rs) = {
+            let first = |a: &str| a.split([',', '&']).next().unwrap_or("").trim().to_lowercase();
+            let mut st = self.st.borrow_mut();
+            let artists: HashSet<String> = st.queue.iter().rev().take(6).map(|t| first(&t.artists)).collect();
+            let seed_track = st.cur.clone().unwrap_or_default();
+            let rs = st.rng.next();
+            drop(st);
+            let mut mine: Vec<Track> = self.svc.db.liked_tracks().unwrap_or_default();
+            mine.extend(self.svc.db.played_with_counts(200).into_iter().filter(|x| x.1 >= 2).map(|x| x.0));
+            mine.retain(|t| artists.contains(&first(&t.artists)));
+            (seed_track, mine, rs)
+        };
         let svc = self.svc.clone();
         self.rt.spawn(async move {
             let r = svc.yt.radio(&seed).await;
             ui(move |c| {
                 let Ok(v) = r else { return };
+                let v = Ctl::blend(&seed_track, v, &mine, rs);
                 let added = {
                     let mut st = c.st.borrow_mut();
                     let have: HashSet<String> = st.queue.iter().map(|t| t.id.clone()).collect();
-                    let new: Vec<Track> = v.into_iter().filter(|t| !have.contains(&t.id)).take(25).collect();
+                    let new: Vec<Track> = v.into_iter().filter(|t| !have.contains(&t.id)).take(30).collect();
                     let n = new.len();
                     for t in new {
                         st.reg.insert(t.id.clone(), t.clone());
@@ -2552,6 +2906,7 @@ impl Ctl {
             a.set_np_title(ss(&t.title));
             a.set_np_artists(ss(&t.artists));
             a.set_np_album(ss(t.album.as_deref().unwrap_or("")));
+            a.set_np_year(ss(self.year_of(&t).map(|y| y.to_string()).unwrap_or_default()));
             a.set_np_has_cover(img.is_some());
             a.set_np_cover(img.unwrap_or_default());
             a.set_np_color(rgb(color));

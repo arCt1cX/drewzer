@@ -217,9 +217,11 @@ export component MiniPlayer inherits Rectangle {
 component QueueItem inherits Rectangle {
     in property <TrackRow> trk;
     in property <int> index;
+    in property <int> count;
+    property <bool> hot: qta.has-hover || b-next.hovered || b-up.hovered || b-down.hovered || b-del.hovered;
     height: 58px;
     border-radius: 10px;
-    background: trk.playing ? Theme.accent.with-alpha(0.13) : (qta.has-hover ? #ffffff0c : transparent);
+    background: trk.playing ? Theme.accent.with-alpha(0.13) : (root.hot ? #ffffff0c : transparent);
     qta := TouchArea {
         mouse-cursor: pointer;
         clicked => { App.jump-queue(root.index); }
@@ -239,6 +241,7 @@ component QueueItem inherits Rectangle {
         VerticalLayout {
             alignment: center;
             spacing: 2px;
+            horizontal-stretch: 1;
             Text {
                 text: trk.title;
                 font-size: 13.5px;
@@ -253,19 +256,48 @@ component QueueItem inherits Rectangle {
                 overflow: elide;
             }
         }
-        Text {
+        if !root.hot || trk.playing: Text {
+            width: 44px;
             text: trk.duration;
             font-size: 12px;
             color: Theme.muted;
+            horizontal-alignment: right;
             vertical-alignment: center;
         }
-        IconButton {
-            y: 9px;
-            icon: @image-url("icons/close.svg");
-            icon-size: 14px;
-            tint: qta.has-hover && !trk.playing ? Theme.muted : #0000;
-            enabled: !trk.playing;
-            clicked => { App.remove-queue(root.index); }
+        HorizontalLayout {
+            spacing: 0px;
+            width: root.hot && !trk.playing ? 150px : 0px;
+            visible: root.hot && !trk.playing;
+            b-next := IconButton {
+                y: 11px;
+                size: 36px;
+                icon: @image-url("icons/play-next.svg");
+                icon-size: 16px;
+                clicked => { App.move-queue(root.index, -2); }
+            }
+            b-up := IconButton {
+                y: 11px;
+                size: 36px;
+                icon: @image-url("icons/arrow-up.svg");
+                icon-size: 16px;
+                enabled: root.index > 0;
+                clicked => { App.move-queue(root.index, -1); }
+            }
+            b-down := IconButton {
+                y: 11px;
+                size: 36px;
+                icon: @image-url("icons/arrow-down.svg");
+                icon-size: 16px;
+                enabled: root.index < root.count - 1;
+                clicked => { App.move-queue(root.index, 1); }
+            }
+            b-del := IconButton {
+                y: 11px;
+                size: 36px;
+                icon: @image-url("icons/close.svg");
+                icon-size: 14px;
+                clicked => { App.remove-queue(root.index); }
+            }
         }
     }
 }
@@ -457,6 +489,11 @@ export component PlayerView inherits Rectangle {
                                         font-size: 15px;
                                         clicked => { App.open-np-album(); }
                                     }
+                                    if App.np-year != "": Text {
+                                        text: "· " + App.np-year;
+                                        font-size: 15px;
+                                        color: Theme.faint;
+                                    }
                                 }
                             }
                             IconButton {
@@ -570,6 +607,7 @@ export component PlayerView inherits Rectangle {
                             for q[i] in App.queue: QueueItem {
                                 trk: q;
                                 index: i;
+                                count: App.queue.length;
                             }
                             if App.end-mode == 1: Rectangle {
                                 height: 50px;

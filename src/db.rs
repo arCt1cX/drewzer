@@ -49,6 +49,8 @@ impl Db {
              CREATE TABLE IF NOT EXISTS lyrics(track_id TEXT PRIMARY KEY, synced INTEGER NOT NULL, body TEXT NOT NULL, source TEXT NOT NULL, at INTEGER NOT NULL);
              CREATE TABLE IF NOT EXISTS searches(query TEXT PRIMARY KEY, at INTEGER NOT NULL);",
         )?;
+        // migrazione: anno di uscita (errore ignorato se la colonna esiste già)
+        let _ = conn.execute("ALTER TABLE tracks ADD COLUMN year INTEGER NOT NULL DEFAULT 0", []);
         Ok(Self { conn: Mutex::new(conn) })
     }
 
@@ -56,15 +58,23 @@ impl Db {
 
     pub fn upsert_track(&self, t: &Track) -> Result<()> {
         self.conn.lock().execute(
-            "INSERT INTO tracks(id,title,artists,artist_id,album,album_id,duration,thumb,is_video)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)
+            "INSERT INTO tracks(id,title,artists,artist_id,album,album_id,duration,thumb,is_video,year)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
              ON CONFLICT(id) DO UPDATE SET title=?2, artists=?3,
                artist_id=COALESCE(?4, artist_id), album=COALESCE(?5, album), album_id=COALESCE(?6, album_id),
                duration=CASE WHEN ?7>0 THEN ?7 ELSE duration END,
-               thumb=CASE WHEN ?8<>'' THEN ?8 ELSE thumb END, is_video=?9",
-            params![t.id, t.title, t.artists, t.artist_id, t.album, t.album_id, t.duration, t.thumb, t.is_video as i32],
+               thumb=CASE WHEN ?8<>'' THEN ?8 ELSE thumb END, is_video=?9,
+               year=CASE WHEN ?10>0 THEN ?10 ELSE year END",
+            params![t.id, t.title, t.artists, t.artist_id, t.album, t.album_id, t.duration, t.thumb, t.is_video as i32, t.year as i64],
         )?;
         Ok(())
+    }
+
+    pub fn set_album_year(&self, album_id: &str, year: u16) {
+        let _ = self
+            .conn
+            .lock()
+            .execute("UPDATE tracks SET year=?2 WHERE album_id=?1 AND year=0", params![album_id, year as i64]);
     }
 
     fn row_to_track(r: &rusqlite::Row<'_>) -> rusqlite::Result<Track> {
@@ -78,10 +88,11 @@ impl Db {
             duration: r.get::<_, i64>(6)? as u32,
             thumb: r.get(7)?,
             is_video: r.get::<_, i64>(8)? != 0,
+            year: r.get::<_, i64>(9).unwrap_or(0) as u16,
         })
     }
 
-    const TRACK_COLS: &'static str = "t.id,t.title,t.artists,t.artist_id,t.album,t.album_id,t.duration,t.thumb,t.is_video";
+    const TRACK_COLS: &'static str = "t.id,t.title,t.artists,t.artist_id,t.album,t.album_id,t.duration,t.thumb,t.is_video,t.year";
 
     // ---------- preferiti ----------
 
@@ -237,6 +248,20 @@ impl Db {
         ))?;
         let v = st.query_map([limit as i64], Self::row_to_track)?.filter_map(|r| r.ok()).collect();
         Ok(v)
+    }
+
+    /// Brani ascoltati con il numero di ascolti (per i mix personali).
+    pub fn played_with_counts(&self, limit: usize) -> Vec<(Track, i64)> {
+        let c = self.conn.lock();
+        let Ok(mut st) = c.prepare(&format!(
+            "SELECT {}, h.plays FROM history h JOIN tracks t ON t.id=h.track_id ORDER BY h.plays DESC, h.at DESC LIMIT ?1",
+            Self::TRACK_COLS
+        )) else {
+            return vec![];
+        };
+        st.query_map([limit as i64], |r| Ok((Self::row_to_track(r)?, r.get::<_, i64>(10)?)))
+            .map(|it| it.filter_map(|x| x.ok()).collect())
+            .unwrap_or_default()
     }
 
     // ---------- ricerche recenti ----------

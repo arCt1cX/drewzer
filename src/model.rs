@@ -14,6 +14,8 @@ pub struct Track {
     pub thumb: String,
     /// true = video/upload (non brano ufficiale YTM).
     pub is_video: bool,
+    /// Anno di uscita (0 = sconosciuto).
+    pub year: u16,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +27,8 @@ pub enum CardKind {
     Liked,
     Downloads,
     Genre,
+    /// Mix personale generato dai tuoi ascolti.
+    Mix,
 }
 
 impl CardKind {
@@ -37,6 +41,7 @@ impl CardKind {
             CardKind::Liked => "liked",
             CardKind::Downloads => "downloads",
             CardKind::Genre => "genre",
+            CardKind::Mix => "mix",
         }
     }
     pub fn parse(s: &str) -> Option<Self> {
@@ -48,6 +53,7 @@ impl CardKind {
             "liked" => CardKind::Liked,
             "downloads" => CardKind::Downloads,
             "genre" => CardKind::Genre,
+            "mix" => CardKind::Mix,
             _ => return None,
         })
     }

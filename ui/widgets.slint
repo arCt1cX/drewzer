@@ -15,6 +15,7 @@ export component IconButton inherits Rectangle {
     in property <bool> active;
     in property <bool> filled;
     in property <bool> enabled: true;
+    out property <bool> hovered: ta.has-hover;
     callback clicked();
     width: size;
     height: size;
@@ -458,6 +459,14 @@ export component TrackItem inherits Rectangle {
             color: Theme.muted;
             vertical-alignment: center;
             overflow: elide;
+        }
+        if root.width > 600px: Text {
+            width: 40px;
+            text: trk.year;
+            font-size: 12.5px;
+            color: Theme.faint;
+            horizontal-alignment: right;
+            vertical-alignment: center;
         }
         IconButton {
             y: 10px;

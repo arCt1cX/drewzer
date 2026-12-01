@@ -237,9 +237,12 @@ msgstr "Automatica"
 msgid "{} · songs you play stay cached so they start instantly."
 msgstr "{} · i brani ascoltati restano in cache per ripartire subito."
 
-msgid "Drewzer 0.1 · music from YouTube Music · lyrics from LRCLIB · {}"
-msgstr "Drewzer 0.1 · musica da YouTube Music · testi da LRCLIB · {}"
+msgid "Drewzer 0.2 · music from YouTube Music · lyrics from LRCLIB · {}"
+msgstr "Drewzer 0.2 · musica da YouTube Music · testi da LRCLIB · {}"
 
 msgid "Lyrics: {}"
 msgstr "Testo: {}"
+
+msgid "Save as playlist"
+msgstr "Salva come playlist"
 

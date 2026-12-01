@@ -26,6 +26,7 @@ export struct TrackRow {
     artists: string,
     album: string,
     duration: string,
+    year: string,
     cover: image,
     has-cover: bool,
     cover-url: string,
@@ -119,6 +120,7 @@ export global App {
     in property <string> np-title;
     in property <string> np-artists;
     in property <string> np-album;
+    in property <string> np-year;
     in property <image> np-cover;
     in property <bool> np-has-cover;
     in property <color> np-color: #6B3FA0;
@@ -210,6 +212,9 @@ export global App {
     callback set-end-mode(int);
     callback jump-queue(int);
     callback remove-queue(int);
+    // delta: -1 su, +1 giù, -2 subito dopo il brano in corso
+    callback move-queue(int, int);
+    callback save-detail-as-playlist();
     callback seek-lyric(int);
     callback np-like();
     callback np-download();

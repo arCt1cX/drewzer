@@ -1,6 +1,6 @@
 [package]
 name = "drewzer"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "Drewzer - a lightweight, native YouTube Music player for Windows"
 license = "GPL-3.0-only"
@@ -28,7 +28,7 @@ crossbeam-channel = "0.5"
 log = "0.4"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.61", features = ["Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_Foundation", "Win32_Graphics_Dwm", "Win32_System_SystemInformation", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_Globalization"] }
+windows = { version = "0.61", features = ["Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_Foundation", "Win32_Graphics_Dwm", "Win32_System_SystemInformation", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_Globalization", "Foundation", "Media", "Media_Playback", "Storage_Streams"] }
 
 [build-dependencies]
 slint-build = "1.19"

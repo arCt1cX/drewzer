@@ -36,6 +36,7 @@ enum Cmd {
     Seek(f64),
     Stop,
     Wake,
+    Shutdown(Sender<()>),
 }
 
 #[derive(Debug)]
@@ -126,6 +127,14 @@ impl Engine {
         let _ = self.tx.send(Cmd::Seek(secs.max(0.0)));
     }
 
+    /// Chiusura ordinata: ferma e rilascia il flusso audio (alcuni driver Bluetooth
+    /// si bloccano se il processo esce con il flusso ancora aperto).
+    pub fn shutdown(&self, timeout: Duration) {
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        let _ = self.tx.send(Cmd::Shutdown(tx));
+        let _ = rx.recv_timeout(timeout);
+    }
+
     pub fn stop(&self) {
         let _ = self.tx.send(Cmd::Stop);
     }
@@ -157,6 +166,19 @@ impl Engine {
         if let Some(eq) = self.sh.eq.lock().as_mut() {
             eq.set_gains(&gains);
         }
+    }
+
+    /// Diagnostica: stato interno della callback.
+    pub fn debug_state(&self) -> String {
+        format!(
+            "vol={:.2} gain={:.2} target={:.2} hold={} paused={} lost={}",
+            f32_load(&self.sh.volume),
+            f32_load(&self.sh.cur_gain),
+            f32_load(&self.sh.target_gain),
+            self.sh.hold.load(Ordering::Relaxed),
+            self.sh.paused.load(Ordering::Relaxed),
+            self.sh.device_lost.load(Ordering::Relaxed)
+        )
     }
 
     /// Diagnostica: (picco ingresso, picco uscita, dispositivo). Azzera i picchi.
@@ -291,7 +313,8 @@ where
                 for (c, s) in frame.iter_mut().enumerate() {
                     let src = if c % 2 == 0 { l } else { r };
                     let v = (src * k).clamp(-1.0, 1.0);
-                    peak = peak.max(v.abs());
+                    // picco prima del volume: la diagnostica funziona anche a volume zero
+                    peak = peak.max((src * g).abs());
                     *s = T::from_sample(v);
                 }
             }
@@ -534,6 +557,7 @@ struct DecoderThread {
     finished_sent: bool,
     started_sent: u64,
     tmp: Vec<f32>,
+    quit: bool,
 }
 
 impl DecoderThread {
@@ -551,6 +575,7 @@ impl DecoderThread {
             finished_sent: true,
             started_sent: 0,
             tmp: Vec::with_capacity(16384),
+            quit: false,
         }
     }
 
@@ -636,6 +661,15 @@ impl DecoderThread {
     fn handle(&mut self, cmd: Cmd) {
         match cmd {
             Cmd::Wake => {}
+            Cmd::Shutdown(ack) => {
+                self.set_stream_playing(false);
+                self.cur = None;
+                self.out = None;
+                self.prod = None;
+                *self.sh.cons.lock() = None;
+                let _ = ack.send(());
+                self.quit = true;
+            }
             Cmd::Stop => {
                 self.flush();
                 if let Some(c) = self.cur.take() {
@@ -715,6 +749,9 @@ impl DecoderThread {
                 }
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
+            }
+            if self.quit {
+                return;
             }
 
             if self.sh.device_lost.load(Ordering::SeqCst) {

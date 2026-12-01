@@ -8,6 +8,7 @@ mod audio;
 mod db;
 mod images;
 mod lyrics;
+mod media;
 mod model;
 mod sys;
 mod yt;

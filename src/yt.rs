@@ -97,6 +97,7 @@ pub fn track_from(t: TrackItem) -> Track {
         title: t.name,
         id: t.id,
         artist_id,
+        year: 0,
     }
 }
 
@@ -236,11 +237,13 @@ impl Yt {
         let album_name = a.name.clone();
         let album_id = a.id.clone();
         let cover_small = best_thumb(&a.cover, 226);
+        let year = a.year.unwrap_or(0);
         let tracks = a
             .tracks
             .into_iter()
             .map(|t| {
                 let mut tr = track_from(t);
+                tr.year = year;
                 if tr.thumb.is_empty() {
                     tr.thumb = cover_small.clone();
                 }
@@ -252,6 +255,11 @@ impl Yt {
             })
             .collect();
         Ok(AlbumPage { title: a.name, subtitle: sub.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · "), thumb, tracks, artist_id: a.artist_id })
+    }
+
+    /// Anno di uscita di un album (per arricchire brani di ricerca/playlist).
+    pub async fn album_year(&self, id: &str) -> Option<u16> {
+        self.q().music_album(id).await.ok().and_then(|a| a.year)
     }
 
     pub async fn artist(&self, id: &str) -> Result<ArtistPage> {

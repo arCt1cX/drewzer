@@ -35,10 +35,18 @@ Otherwise it goes to `%LOCALAPPDATA%\Drewzer`.
   Gapless transitions, and the next track is preloaded before the current one ends.
 - **Synced lyrics** with the current line highlighted ([LRCLIB](https://lrclib.net)),
   with fallback to YouTube Music lyrics. Click a line to jump there.
-- **Favorites and playlists** stored locally, with cover mosaics.
+- **Favorites and playlists** stored locally, with cover mosaics. Save any album or YouTube Music
+  playlist as your own with one click.
+- **Your Mixes**: personal mixes built from what you actually listen to (top artists, favorites,
+  most played), blended with YouTube Music radio. No account needed, they update as you listen.
+- **Release years** on songs, albums and in the player.
+- **Media keys** (play/pause, next, previous, stop) and the Windows media overlay with cover art,
+  even when the window is closed.
 - **When the queue ends**: *Restart*, *Similar songs* (endless radio, like YouTube autoplay) or *Stop*.
   The choice is remembered.
-- **Shuffle, repeat one, queue editing, "play next", radio from any song.**
+- **Shuffle, repeat one, radio from any song, queue editing**: move songs up/down, "play next", remove.
+- **Similar songs that know you**: the end-of-queue radio mixes in your favorites and most played
+  songs from the same artists, like YouTube autoplay does.
 - **Explore**: moods & genres, Italian charts, trending, new releases.
 - **Offline downloads** of songs, albums and playlists.
 - **10-band equalizer** with presets (Bass boost, Rap/Trap, Vocal, Rock, …) and manual sliders.

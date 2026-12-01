@@ -1,4 +1,4 @@
-﻿use std::io::Write;
+use std::io::Write;
 use std::path::PathBuf;
 
 fn main() {
@@ -19,8 +19,8 @@ fn main() {
             &rc,
             format!(
                 "1 ICON \"{ico_s}\"\n\
-                 1 VERSIONINFO\n FILEVERSION 0,1,0,0\n PRODUCTVERSION 0,1,0,0\n BEGIN\n  BLOCK \"StringFileInfo\"\n  BEGIN\n   BLOCK \"040904B0\"\n   BEGIN\n\
-                 \x20   VALUE \"FileDescription\", \"Drewzer\"\n    VALUE \"ProductName\", \"Drewzer\"\n    VALUE \"FileVersion\", \"0.1.0\"\n    VALUE \"ProductVersion\", \"0.1.0\"\n    VALUE \"OriginalFilename\", \"Drewzer.exe\"\n\
+                 1 VERSIONINFO\n FILEVERSION 0,2,0,0\n PRODUCTVERSION 0,2,0,0\n BEGIN\n  BLOCK \"StringFileInfo\"\n  BEGIN\n   BLOCK \"040904B0\"\n   BEGIN\n\
+                 \x20   VALUE \"FileDescription\", \"Drewzer\"\n    VALUE \"ProductName\", \"Drewzer\"\n    VALUE \"FileVersion\", \"0.2.0\"\n    VALUE \"ProductVersion\", \"0.2.0\"\n    VALUE \"OriginalFilename\", \"Drewzer.exe\"\n\
                  \x20  END\n  END\n  BLOCK \"VarFileInfo\"\n  BEGIN\n   VALUE \"Translation\", 0x0409, 1200\n  END\n END\n"
             ),
         )
