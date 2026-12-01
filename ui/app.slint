@@ -1,0 +1,457 @@
+import { Theme, App, TrackRow, CardRow, Shelf, LyricRow, PickRow } from "theme.slint";
+import { IconButton, Pill, SearchBox, Spinner } from "widgets.slint";
+import { HomePage, SearchPage, ExplorePage, LibraryPage, DetailPage, SettingsPage } from "pages.slint";
+import { MiniPlayer, PlayerView } from "player.slint";
+
+export { App, Theme, TrackRow, CardRow, Shelf, LyricRow, PickRow }
+
+/// Icona vicino all'orologio: vive anche quando la finestra è chiusa.
+export component Tray inherits SystemTrayIcon {
+    in property <bool> playing;
+    in property <string> now;
+    in property <image> logo;
+    icon: logo;
+    callback open();
+    callback play-pause();
+    callback next();
+    callback prev();
+    callback quit();
+    tooltip: now != "" ? "Drewzer · " + now : "Drewzer";
+    clicked => { root.open(); }
+    Menu {
+        MenuItem {
+            title: "Apri Drewzer";
+            activated => { root.open(); }
+        }
+        MenuSeparator { }
+        MenuItem {
+            title: root.playing ? "Pausa" : "Riproduci";
+            activated => { root.play-pause(); }
+        }
+        MenuItem {
+            title: "Successivo";
+            activated => { root.next(); }
+        }
+        MenuItem {
+            title: "Precedente";
+            activated => { root.prev(); }
+        }
+        MenuSeparator { }
+        MenuItem {
+            title: "Esci";
+            activated => { root.quit(); }
+        }
+    }
+}
+
+component NavButton inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> selected;
+    callback clicked();
+    height: 40px;
+    width: nl.preferred-width;
+    border-radius: 20px;
+    background: selected ? Theme.surface3 : (nta.has-hover ? Theme.surface2 : transparent);
+    animate background { duration: Theme.fast; }
+    nl := HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 16px;
+        spacing: 8px;
+        Image {
+            source: root.icon;
+            width: 18px;
+            height: 18px;
+            y: (parent.height - self.height) / 2;
+            colorize: root.selected ? Theme.text : Theme.muted;
+        }
+        Text {
+            text: root.text;
+            font-size: 13.5px;
+            font-weight: 600;
+            color: root.selected ? Theme.text : Theme.muted;
+            vertical-alignment: center;
+        }
+    }
+    nta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component WinButton inherits Rectangle {
+    in property <image> icon;
+    in property <bool> danger;
+    callback clicked();
+    width: 46px;
+    height: 34px;
+    border-radius: 8px;
+    background: wta.has-hover ? (danger ? #E81123 : Theme.surface3) : transparent;
+    animate background { duration: 90ms; }
+    Image {
+        source: root.icon;
+        width: 15px;
+        height: 15px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        colorize: wta.has-hover ? Theme.text : Theme.muted;
+    }
+    wta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+export component AppWindow inherits Window {
+    in property <image> logo;
+    in property <bool> maximized;
+    callback start-drag();
+    // 0..7: N, NE, E, SE, S, SW, W, NW
+    callback start-resize(int);
+    callback win-minimize();
+    callback win-maximize();
+    callback win-close();
+    title: "Drewzer";
+    icon: logo;
+    no-frame: true;
+    min-width: 980px;
+    min-height: 660px;
+    preferred-width: 1320px;
+    preferred-height: 860px;
+    background: Theme.bg;
+    default-font-family: "Segoe UI Variable Text";
+    default-font-size: 14px;
+
+    public function focus-search() {
+        search.grab();
+    }
+
+    fs := FocusScope {
+        key-pressed(e) => {
+            if e.modifiers.control && (e.text == "k" || e.text == "f" || e.text == "l") {
+                search.grab();
+                return accept;
+            }
+            if e.text == " " {
+                App.play-pause();
+                return accept;
+            }
+            if e.text == Key.Escape {
+                if App.dialog-open {
+                    App.dialog-open = false;
+                    return accept;
+                }
+                if App.player-open {
+                    App.player-open = false;
+                    return accept;
+                }
+            }
+            if e.modifiers.control && e.text == Key.RightArrow {
+                App.next();
+                return accept;
+            }
+            if e.modifiers.control && e.text == Key.LeftArrow {
+                App.prev();
+                return accept;
+            }
+            if e.modifiers.alt && e.text == Key.LeftArrow {
+                App.back();
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            // ---------- barra superiore ----------
+            Rectangle {
+                height: 74px;
+                // area per trascinare la finestra (doppio clic = ingrandisci)
+                TouchArea {
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                            root.start-drag();
+                        }
+                    }
+                    double-clicked => { root.win-maximize(); }
+                }
+                HorizontalLayout {
+                    x: 0;
+                    width: parent.width;
+                    height: parent.height;
+                    padding-left: 18px;
+                    padding-right: 12px;
+                    spacing: 10px;
+                    HorizontalLayout {
+                        width: 400px;
+                        spacing: 6px;
+                        if App.can-back: IconButton {
+                            y: (parent.height - self.height) / 2;
+                            icon: @image-url("icons/back.svg");
+                            tint: Theme.text;
+                            clicked => { App.back(); }
+                        }
+                        if !App.can-back: Rectangle { width: 4px; }
+                        Image {
+                            source: root.logo;
+                            width: 30px;
+                            height: 30px;
+                            y: (parent.height - self.height) / 2;
+                        }
+                        Text {
+                            text: "Drewzer";
+                            font-size: 19px;
+                            font-weight: 800;
+                            letter-spacing: -0.4px;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                        }
+                        Rectangle { width: 10px; }
+                        NavButton {
+                            y: (parent.height - self.height) / 2;
+                            text: "Home";
+                            icon: @image-url("icons/home.svg");
+                            selected: App.page == 0;
+                            clicked => { App.nav(0); }
+                        }
+                        NavButton {
+                            y: (parent.height - self.height) / 2;
+                            text: "Esplora";
+                            icon: @image-url("icons/compass.svg");
+                            selected: App.page == 2;
+                            clicked => { App.nav(2); }
+                        }
+                        NavButton {
+                            y: (parent.height - self.height) / 2;
+                            text: "Libreria";
+                            icon: @image-url("icons/library.svg");
+                            selected: App.page == 3;
+                            clicked => { App.nav(3); }
+                        }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    search := SearchBox {
+                        y: (parent.height - self.height) / 2;
+                        width: min(560px, max(260px, root.width - 860px));
+                        text <=> App.query;
+                        edited(t) => { App.query-edited(t); }
+                        accepted(t) => { App.search(t); }
+                        focused => {
+                            if App.page != 1 {
+                                App.nav(1);
+                            }
+                        }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    HorizontalLayout {
+                        width: 210px;
+                        alignment: end;
+                        spacing: 2px;
+                        IconButton {
+                            y: (parent.height - self.height) / 2;
+                            icon: @image-url("icons/settings.svg");
+                            active: App.page == 5;
+                            clicked => { App.nav(5); }
+                        }
+                        Rectangle {
+                            width: 1px;
+                            height: 22px;
+                            y: (parent.height - self.height) / 2;
+                            background: Theme.line;
+                        }
+                        Rectangle { width: 6px; }
+                        WinButton {
+                            y: (parent.height - self.height) / 2;
+                            icon: @image-url("icons/minimize.svg");
+                            clicked => { root.win-minimize(); }
+                        }
+                        WinButton {
+                            y: (parent.height - self.height) / 2;
+                            icon: root.maximized ? @image-url("icons/restore.svg") : @image-url("icons/maximize.svg");
+                            clicked => { root.win-maximize(); }
+                        }
+                        WinButton {
+                            y: (parent.height - self.height) / 2;
+                            icon: @image-url("icons/close.svg");
+                            danger: true;
+                            clicked => { root.win-close(); }
+                        }
+                    }
+                }
+            }
+
+            // ---------- pagine ----------
+            Rectangle {
+                vertical-stretch: 1;
+                if App.page == 0: HomePage { }
+                if App.page == 1: SearchPage { }
+                if App.page == 2: ExplorePage { }
+                if App.page == 3: LibraryPage { }
+                if App.page == 4: DetailPage { }
+                if App.page == 5: SettingsPage { }
+            }
+
+            if App.has-track: MiniPlayer { }
+        }
+    }
+
+    // ---------- player a tutto schermo ----------
+    if App.has-track: Rectangle {
+        y: App.player-open ? 0px : root.height;
+        height: root.height - 88px;
+        visible: self.y < root.height - 1px;
+        animate y { duration: 340ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        PlayerView { }
+    }
+
+    // ---------- dialog nuova playlist ----------
+    if App.dialog-open: Rectangle {
+        background: #000000a0;
+        TouchArea {
+            clicked => { App.dialog-open = false; }
+        }
+        Rectangle {
+            width: 420px;
+            height: 210px;
+            border-radius: 20px;
+            background: Theme.surface2;
+            border-width: 1px;
+            border-color: Theme.line;
+            drop-shadow-blur: 40px;
+            drop-shadow-color: #000c;
+            TouchArea { }
+            VerticalLayout {
+                padding: 24px;
+                spacing: 16px;
+                Text {
+                    text: "Nuova playlist";
+                    font-size: 20px;
+                    font-weight: 800;
+                    color: Theme.text;
+                }
+                Rectangle {
+                    height: 46px;
+                    border-radius: 12px;
+                    background: Theme.surface;
+                    border-width: 1px;
+                    border-color: Theme.accent;
+                    name := TextInput {
+                        x: 14px;
+                        width: parent.width - 28px;
+                        text: "La mia playlist";
+                        font-size: 15px;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        single-line: true;
+                        init => {
+                            self.focus();
+                            self.select-all();
+                        }
+                        accepted => {
+                            App.new-playlist(App.dialog-track, self.text);
+                            App.dialog-open = false;
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: end;
+                    Pill {
+                        text: "Annulla";
+                        clicked => { App.dialog-open = false; }
+                    }
+                    Pill {
+                        text: "Crea";
+                        primary: true;
+                        clicked => {
+                            App.new-playlist(App.dialog-track, name.text);
+                            App.dialog-open = false;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------- toast ----------
+    toast := Rectangle {
+        property <int> serial: App.toast-serial;
+        property <bool> shown;
+        changed serial => {
+            self.shown = true;
+            hide-timer.running = true;
+            hide-timer.restart();
+        }
+        hide-timer := Timer {
+            interval: 2200ms;
+            running: false;
+            triggered => {
+                toast.shown = false;
+                self.running = false;
+            }
+        }
+        x: (root.width - self.width) / 2;
+        y: root.height - (App.has-track ? 88px : 0px) - (self.shown ? 70px : 0px) + (self.shown ? 0px : 20px);
+        width: tl.preferred-width + 44px;
+        height: 44px;
+        border-radius: 22px;
+        background: Theme.text;
+        opacity: self.shown ? 1 : 0;
+        animate opacity, y { duration: 260ms; easing: ease-out; }
+        drop-shadow-blur: 20px;
+        drop-shadow-color: #0009;
+        tl := Text {
+            text: App.toast;
+            font-size: 13.5px;
+            font-weight: 600;
+            color: Theme.on-accent;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    // ---------- bordi per ridimensionare (finestra senza cornice) ----------
+    if !root.maximized: Rectangle {
+        property <length> b: 6px;
+        TouchArea {
+            x: parent.b * 2; y: 0; width: root.width - parent.b * 4; height: parent.b;
+            mouse-cursor: n-resize;
+            pointer-event(e) => { if e.kind == PointerEventKind.down { root.start-resize(0); } }
+        }
+        TouchArea {
+            x: root.width - parent.b * 2; y: 0; width: parent.b * 2; height: parent.b * 2;
+            mouse-cursor: ne-resize;
+            pointer-event(e) => { if e.kind == PointerEventKind.down { root.start-resize(1); } }
+        }
+        TouchArea {
+            x: root.width - parent.b; y: parent.b * 2; width: parent.b; height: root.height - parent.b * 4;
+            mouse-cursor: e-resize;
+            pointer-event(e) => { if e.kind == PointerEventKind.down { root.start-resize(2); } }
+        }
+        TouchArea {
+            x: root.width - parent.b * 2; y: root.height - parent.b * 2; width: parent.b * 2; height: parent.b * 2;
+            mouse-cursor: se-resize;
+            pointer-event(e) => { if e.kind == PointerEventKind.down { root.start-resize(3); } }
+        }
+        TouchArea {
+            x: parent.b * 2; y: root.height - parent.b; width: root.width - parent.b * 4; height: parent.b;
+            mouse-cursor: s-resize;
+            pointer-event(e) => { if e.kind == PointerEventKind.down { root.start-resize(4); } }
+        }
+        TouchArea {
+            x: 0; y: root.height - parent.b * 2; width: parent.b * 2; height: parent.b * 2;
+            mouse-cursor: sw-resize;
+            pointer-event(e) => { if e.kind == PointerEventKind.down { root.start-resize(5); } }
+        }
+        TouchArea {
+            x: 0; y: parent.b * 2; width: parent.b; height: root.height - parent.b * 4;
+            mouse-cursor: w-resize;
+            pointer-event(e) => { if e.kind == PointerEventKind.down { root.start-resize(6); } }
+        }
+        TouchArea {
+            x: 0; y: 0; width: parent.b * 2; height: parent.b * 2;
+            mouse-cursor: nw-resize;
+            pointer-event(e) => { if e.kind == PointerEventKind.down { root.start-resize(7); } }
+        }
+    }
+
+    init => { fs.focus(); }
+}

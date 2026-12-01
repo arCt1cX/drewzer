@@ -1,0 +1,603 @@
+import { Theme, App, TrackRow, LyricRow } from "theme.slint";
+import { IconButton, Cover, Spinner, Segmented, HSlider, Waveform } from "widgets.slint";
+
+component LinkText inherits Text {
+    callback clicked();
+    color: lta.has-hover ? Theme.text : Theme.muted;
+    overflow: elide;
+    lta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component Controls inherits HorizontalLayout {
+    in property <length> big: 52px;
+    spacing: 10px;
+    alignment: center;
+    IconButton {
+        y: (parent.height - self.height) / 2;
+        icon: @image-url("icons/shuffle.svg");
+        icon-size: 18px;
+        active: App.shuffle;
+        clicked => { App.toggle-shuffle(); }
+    }
+    IconButton {
+        y: (parent.height - self.height) / 2;
+        icon: @image-url("icons/prev.svg");
+        tint: Theme.text;
+        clicked => { App.prev(); }
+    }
+    Rectangle {
+        width: root.big;
+        height: root.big;
+        IconButton {
+            size: root.big;
+            icon-size: root.big * 0.38;
+            filled: true;
+            icon: App.playing ? @image-url("icons/pause.svg") : @image-url("icons/play.svg");
+            clicked => { App.play-pause(); }
+        }
+        if App.buffering: Rectangle {
+            border-radius: self.width / 2;
+            border-width: 2px;
+            border-color: Theme.accent-hi;
+            opacity: 0.4 + 0.4 * abs(sin(animation-tick() / 1ms * 0.25deg));
+        }
+    }
+    IconButton {
+        y: (parent.height - self.height) / 2;
+        icon: @image-url("icons/next.svg");
+        tint: Theme.text;
+        clicked => { App.next(); }
+    }
+    IconButton {
+        y: (parent.height - self.height) / 2;
+        icon: App.repeat-one ? @image-url("icons/repeat-one.svg") : @image-url("icons/repeat.svg");
+        icon-size: 18px;
+        active: App.repeat-one;
+        clicked => { App.toggle-repeat(); }
+    }
+}
+
+component Volume inherits HorizontalLayout {
+    in property <length> slider-w: 110px;
+    spacing: 4px;
+    alignment: end;
+    property <float> before-mute: 0.8;
+    IconButton {
+        y: (parent.height - self.height) / 2;
+        icon: App.volume <= 0.001 ? @image-url("icons/mute.svg") : App.volume < 0.5 ? @image-url("icons/volume-low.svg") : @image-url("icons/volume.svg");
+        icon-size: 18px;
+        clicked => {
+            if App.volume > 0.001 {
+                root.before-mute = App.volume;
+                App.set-volume(0);
+            } else {
+                App.set-volume(root.before-mute);
+            }
+        }
+    }
+    HSlider {
+        width: root.slider-w;
+        y: (parent.height - self.height) / 2;
+        value: App.volume;
+        moved(v) => { App.set-volume(v); }
+    }
+}
+
+/// Barra in basso sempre visibile.
+export component MiniPlayer inherits Rectangle {
+    height: 88px;
+    background: Theme.bg2;
+    Rectangle {
+        y: 0;
+        height: 1px;
+        background: Theme.line;
+    }
+    HorizontalLayout {
+        x: 0;
+        width: root.width;
+        height: root.height;
+        padding-left: 16px;
+        padding-right: 20px;
+        spacing: 18px;
+        // sinistra: brano
+        HorizontalLayout {
+            width: max(240px, root.width * 0.27);
+            spacing: 14px;
+            Cover {
+                width: 58px;
+                height: 58px;
+                y: 15px;
+                r: 10px;
+                source: App.np-cover;
+                has: App.np-has-cover;
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { App.player-open = true; }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 3px;
+                Text {
+                    text: App.np-title;
+                    font-size: 14px;
+                    font-weight: 600;
+                    color: Theme.text;
+                    overflow: elide;
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { App.player-open = true; }
+                    }
+                }
+                LinkText {
+                    text: App.np-artists;
+                    font-size: 12.5px;
+                    clicked => { App.open-np-artist(); }
+                }
+            }
+            IconButton {
+                y: (parent.height - self.height) / 2;
+                icon: App.np-liked ? @image-url("icons/heart-fill.svg") : @image-url("icons/heart.svg");
+                icon-size: 18px;
+                active: App.np-liked;
+                tint: App.np-liked ? Theme.accent : Theme.muted;
+                clicked => { App.np-like(); }
+            }
+        }
+        // centro: controlli + forma d'onda
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Controls { big: 44px; }
+            HorizontalLayout {
+                spacing: 10px;
+                Text {
+                    text: App.pos-text;
+                    width: 40px;
+                    font-size: 11px;
+                    color: Theme.muted;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                }
+                Waveform {
+                    height: 24px;
+                    peaks: App.waveform;
+                    progress: App.duration > 0 ? App.position / App.duration : 0;
+                    seek(f) => { App.seek(f); }
+                }
+                Text {
+                    text: App.dur-text;
+                    width: 40px;
+                    font-size: 11px;
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        // destra
+        HorizontalLayout {
+            width: max(240px, root.width * 0.27);
+            spacing: 2px;
+            alignment: end;
+            IconButton {
+                y: (parent.height - self.height) / 2;
+                icon: @image-url("icons/lyrics.svg");
+                icon-size: 18px;
+                active: App.player-open && App.right-tab == 0;
+                clicked => {
+                    App.right-tab = 0;
+                    App.player-open = true;
+                }
+            }
+            IconButton {
+                y: (parent.height - self.height) / 2;
+                icon: @image-url("icons/queue.svg");
+                icon-size: 18px;
+                active: App.player-open && App.right-tab == 1;
+                clicked => {
+                    App.right-tab = 1;
+                    App.player-open = true;
+                }
+            }
+            Volume { }
+            IconButton {
+                y: (parent.height - self.height) / 2;
+                icon: App.player-open ? @image-url("icons/chevron-down.svg") : @image-url("icons/maximize.svg");
+                icon-size: 17px;
+                clicked => { App.player-open = !App.player-open; }
+            }
+        }
+    }
+}
+
+component QueueItem inherits Rectangle {
+    in property <TrackRow> trk;
+    in property <int> index;
+    height: 58px;
+    border-radius: 10px;
+    background: trk.playing ? Theme.accent.with-alpha(0.13) : (qta.has-hover ? #ffffff0c : transparent);
+    qta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { App.jump-queue(root.index); }
+    }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 4px;
+        spacing: 12px;
+        Cover {
+            width: 42px;
+            height: 42px;
+            y: 8px;
+            r: 7px;
+            source: trk.cover;
+            has: trk.has-cover;
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: trk.title;
+                font-size: 13.5px;
+                font-weight: 600;
+                color: trk.playing ? Theme.accent-hi : Theme.text;
+                overflow: elide;
+            }
+            Text {
+                text: trk.artists;
+                font-size: 12px;
+                color: Theme.muted;
+                overflow: elide;
+            }
+        }
+        Text {
+            text: trk.duration;
+            font-size: 12px;
+            color: Theme.muted;
+            vertical-alignment: center;
+        }
+        IconButton {
+            y: 9px;
+            icon: @image-url("icons/close.svg");
+            icon-size: 14px;
+            tint: qta.has-hover && !trk.playing ? Theme.muted : #0000;
+            enabled: !trk.playing;
+            clicked => { App.remove-queue(root.index); }
+        }
+    }
+}
+
+component LyricsView inherits Rectangle {
+    if App.lyrics-state == 0: Spinner {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+    if App.lyrics-state == 2: VerticalLayout {
+        alignment: center;
+        spacing: 10px;
+        Image {
+            source: @image-url("icons/lyrics.svg");
+            width: 40px;
+            height: 40px;
+            x: (parent.width - self.width) / 2;
+            colorize: Theme.faint;
+        }
+        Text {
+            text: "Testo non disponibile";
+            font-size: 18px;
+            font-weight: 700;
+            color: Theme.text;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: "Per questo brano non abbiamo trovato il testo.";
+            font-size: 13px;
+            color: Theme.muted;
+            horizontal-alignment: center;
+        }
+    }
+    if App.lyrics-state == 1: lf := Flickable {
+        content-height: lv.preferred-height;
+        property <bool> follow: true;
+        animate content-y { duration: 520ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        lv := VerticalLayout {
+            width: lf.width;
+            padding-top: lf.height * 0.32;
+            padding-bottom: lf.height * 0.55;
+            padding-right: 12px;
+            spacing: App.lyrics-synced ? 18px : 10px;
+            for l[i] in App.lyrics: Text {
+                property <bool> active: App.lyrics-synced && i == App.lyric-index;
+                property <bool> past: App.lyrics-synced && i < App.lyric-index;
+                text: l.text;
+                wrap: word-wrap;
+                font-size: App.lyrics-synced ? 27px : 19px;
+                font-weight: App.lyrics-synced ? 800 : 600;
+                letter-spacing: -0.3px;
+                color: !App.lyrics-synced ? #F2EEF8d0 : self.active ? #ffffff : self.past ? #ffffff4a : #ffffff8c;
+                animate color { duration: 280ms; }
+                changed active => {
+                    if self.active {
+                        lf.content-y = max(min(0px, -(self.y - lf.height * 0.32)), -(lf.content-height - lf.height));
+                    }
+                }
+                TouchArea {
+                    mouse-cursor: App.lyrics-synced ? pointer : default;
+                    clicked => {
+                        if App.lyrics-synced {
+                            App.seek-lyric(i);
+                        }
+                    }
+                }
+            }
+            if App.lyrics-source != "": Text {
+                text: "Testo: " + App.lyrics-source;
+                font-size: 11px;
+                color: Theme.faint;
+            }
+        }
+    }
+}
+
+/// Vista a tutto schermo del brano in riproduzione.
+export component PlayerView inherits Rectangle {
+    background: Theme.bg;
+    clip: true;
+    // bagliore col colore della copertina
+    Rectangle {
+        x: -root.width * 0.15;
+        y: -root.height * 0.25;
+        width: root.width * 0.95;
+        height: root.height * 1.3;
+        background: @radial-gradient(circle, App.np-color.with-alpha(0.42) 0%, App.np-color.with-alpha(0.12) 45%, transparent 72%);
+        animate background { duration: 700ms; }
+    }
+    Rectangle {
+        x: root.width * 0.55;
+        y: root.height * 0.35;
+        width: root.width * 0.7;
+        height: root.height;
+        background: @radial-gradient(circle, Theme.accent.with-alpha(0.14) 0%, transparent 65%);
+    }
+    TouchArea { }
+    VerticalLayout {
+        padding: 22px;
+        padding-bottom: 0px;
+        HorizontalLayout {
+            height: 48px;
+            spacing: 12px;
+            IconButton {
+                icon: @image-url("icons/chevron-down.svg");
+                size: 44px;
+                tint: Theme.text;
+                y: 2px;
+                clicked => { App.player-open = false; }
+            }
+            VerticalLayout {
+                alignment: center;
+                Text {
+                    text: App.context-name != "" ? "IN RIPRODUZIONE DA" : "IN RIPRODUZIONE";
+                    font-size: 10.5px;
+                    font-weight: 700;
+                    letter-spacing: 1.2px;
+                    color: Theme.muted;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: App.context-name;
+                    font-size: 13px;
+                    font-weight: 600;
+                    color: Theme.text;
+                    horizontal-alignment: center;
+                    overflow: elide;
+                }
+            }
+            Rectangle { width: 44px; }
+        }
+        HorizontalLayout {
+            padding-left: 30px;
+            padding-right: 30px;
+            padding-bottom: 26px;
+            spacing: 46px;
+            // ---- sinistra: copertina + controlli ----
+            left := VerticalLayout {
+                horizontal-stretch: 1;
+                min-width: 380px;
+                alignment: center;
+                spacing: 22px;
+                property <length> side: max(150px, min(root.width * 0.34, root.height - 500px, 420px));
+                HorizontalLayout {
+                    alignment: center;
+                    Cover {
+                        width: left.side;
+                        height: self.width;
+                        r: 20px;
+                        source: App.np-cover;
+                        has: App.np-has-cover;
+                        drop-shadow-blur: 60px;
+                        drop-shadow-offset-y: 18px;
+                        drop-shadow-color: App.np-color.with-alpha(0.5);
+                    }
+                }
+                HorizontalLayout {
+                    alignment: stretch;
+                    VerticalLayout {
+                        max-width: 520px;
+                        spacing: 18px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            VerticalLayout {
+                                spacing: 4px;
+                                Text {
+                                    text: App.np-title;
+                                    font-size: 27px;
+                                    font-weight: 800;
+                                    letter-spacing: -0.5px;
+                                    color: Theme.text;
+                                    overflow: elide;
+                                }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    alignment: start;
+                                    LinkText {
+                                        text: App.np-artists;
+                                        font-size: 15px;
+                                        clicked => { App.open-np-artist(); }
+                                    }
+                                    if App.np-album != "": Text {
+                                        text: "·";
+                                        font-size: 15px;
+                                        color: Theme.faint;
+                                    }
+                                    if App.np-album != "": LinkText {
+                                        text: App.np-album;
+                                        font-size: 15px;
+                                        clicked => { App.open-np-album(); }
+                                    }
+                                }
+                            }
+                            IconButton {
+                                y: 6px;
+                                icon: App.np-downloaded ? @image-url("icons/downloaded.svg") : @image-url("icons/download.svg");
+                                active: App.np-downloaded;
+                                clicked => { App.np-download(); }
+                            }
+                            IconButton {
+                                y: 6px;
+                                icon: App.np-liked ? @image-url("icons/heart-fill.svg") : @image-url("icons/heart.svg");
+                                icon-size: 22px;
+                                active: App.np-liked;
+                                tint: App.np-liked ? Theme.accent : Theme.muted;
+                                clicked => { App.np-like(); }
+                            }
+                        }
+                        VerticalLayout {
+                            spacing: 4px;
+                            Waveform {
+                                height: 52px;
+                                peaks: App.waveform;
+                                progress: App.duration > 0 ? App.position / App.duration : 0;
+                                seek(f) => { App.seek(f); }
+                            }
+                            HorizontalLayout {
+                                Text {
+                                    text: App.pos-text;
+                                    font-size: 12px;
+                                    color: Theme.muted;
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                                Text {
+                                    text: App.dur-text;
+                                    font-size: 12px;
+                                    color: Theme.muted;
+                                }
+                            }
+                        }
+                        Controls { big: 70px; }
+                        HorizontalLayout {
+                            spacing: 18px;
+                            VerticalLayout {
+                                spacing: 6px;
+                                horizontal-stretch: 1;
+                                Text {
+                                    text: "Quando la coda finisce";
+                                    font-size: 11.5px;
+                                    color: Theme.muted;
+                                }
+                                Segmented {
+                                    items: ["Ricomincia", "Brani simili", "Fermati"];
+                                    current: App.end-mode;
+                                    item-h: 30px;
+                                    picked(i) => { App.set-end-mode(i); }
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: end;
+                                Volume { slider-w: 110px; }
+                            }
+                        }
+                    }
+                }
+            }
+            // ---- destra: testo / coda ----
+            Rectangle {
+                horizontal-stretch: 1;
+                min-width: 340px;
+                border-radius: 24px;
+                background: #0E0C12b8;
+                border-width: 1px;
+                border-color: #ffffff12;
+                VerticalLayout {
+                    padding: 22px;
+                    padding-bottom: 0px;
+                    spacing: 14px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        for t[i] in ["Testo", "Coda"]: Rectangle {
+                            width: tt.preferred-width + 34px;
+                            height: 36px;
+                            border-radius: 18px;
+                            background: App.right-tab == i ? Theme.text : (tta.has-hover ? Theme.surface3 : Theme.surface2);
+                            animate background { duration: Theme.fast; }
+                            tt := Text {
+                                text: t;
+                                font-size: 13.5px;
+                                font-weight: 700;
+                                color: App.right-tab == i ? Theme.on-accent : Theme.text;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            tta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { App.right-tab = i; }
+                            }
+                        }
+                    }
+                    if App.right-tab == 0: LyricsView {
+                        vertical-stretch: 1;
+                    }
+                    if App.right-tab == 1: Flickable {
+                        vertical-stretch: 1;
+                        content-height: ql.preferred-height;
+                        ql := VerticalLayout {
+                            width: parent.width;
+                            spacing: 2px;
+                            padding-bottom: 20px;
+                            for q[i] in App.queue: QueueItem {
+                                trk: q;
+                                index: i;
+                            }
+                            if App.end-mode == 1: Rectangle {
+                                height: 50px;
+                                border-radius: 12px;
+                                border-width: 1px;
+                                border-color: Theme.line;
+                                HorizontalLayout {
+                                    padding-left: 14px;
+                                    spacing: 10px;
+                                    Image {
+                                        source: @image-url("icons/radio.svg");
+                                        width: 16px;
+                                        height: 16px;
+                                        y: (parent.height - self.height) / 2;
+                                        colorize: Theme.accent-hi;
+                                    }
+                                    Text {
+                                        text: "Poi continua con brani simili, in automatico";
+                                        font-size: 12.5px;
+                                        color: Theme.muted;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

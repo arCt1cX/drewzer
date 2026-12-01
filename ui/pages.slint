@@ -1,0 +1,566 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme, App, TrackRow, CardRow, Shelf } from "theme.slint";
+import { IconButton, Pill, Cover, Spinner, TabBar, Segmented, EqBand, TrackList, CardGrid, GenreGrid, ShelfView, SectionTitle } from "widgets.slint";
+
+component Page inherits ScrollView {
+    in property <length> max-content: 1500px;
+}
+
+component Content inherits VerticalLayout {
+    padding-left: 36px;
+    padding-right: 36px;
+    padding-top: 12px;
+    padding-bottom: 40px;
+    spacing: 34px;
+    alignment: start;
+}
+
+component EmptyState inherits VerticalLayout {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> text;
+    alignment: center;
+    spacing: 10px;
+    padding: 60px;
+    Image {
+        source: root.icon;
+        width: 44px;
+        height: 44px;
+        colorize: Theme.faint;
+        x: (parent.width - self.width) / 2;
+    }
+    Text {
+        text: root.title;
+        font-size: 18px;
+        font-weight: 700;
+        color: Theme.text;
+        horizontal-alignment: center;
+    }
+    Text {
+        text: root.text;
+        font-size: 13.5px;
+        color: Theme.muted;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+}
+
+export component HomePage inherits Page {
+    Content {
+        Text {
+            text: App.greeting;
+            font-size: 34px;
+            font-weight: 800;
+            color: Theme.text;
+            letter-spacing: -0.6px;
+        }
+        VerticalLayout {
+            spacing: 14px;
+            alignment: start;
+            SectionTitle { text: "Le tue playlist"; }
+            CardGrid {
+                cards: App.my-playlists;
+                min-card: 150px;
+            }
+        }
+        for s in App.home-shelves: ShelfView { shelf: s; }
+        if App.home-shelves.length == 0: EmptyState {
+            icon: @image-url("icons/search.svg");
+            title: "Inizia a cercare";
+            text: "Scrivi il nome di un brano, di un artista o di un album nella barra in alto. I brani che ascolti compariranno qui.";
+        }
+    }
+}
+
+export component SearchPage inherits Page {
+    Content {
+        spacing: 22px;
+        TabBar {
+            tabs: ["Brani", "Album", "Artisti", "Playlist", "Video e upload"];
+            current: App.search-tab;
+            picked(i) => { App.set-search-tab(i); }
+        }
+        if App.query == "": VerticalLayout {
+            spacing: 14px;
+            if App.recent-searches.length > 0: SectionTitle { text: "Ricerche recenti"; }
+            for q in App.recent-searches: Rectangle {
+                height: 44px;
+                border-radius: 10px;
+                background: rta.has-hover ? Theme.surface2 : transparent;
+                HorizontalLayout {
+                    padding-left: 12px;
+                    spacing: 12px;
+                    Image {
+                        source: @image-url("icons/search.svg");
+                        width: 16px;
+                        height: 16px;
+                        y: (parent.height - self.height) / 2;
+                        colorize: Theme.faint;
+                    }
+                    Text {
+                        text: q;
+                        font-size: 14px;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                    }
+                }
+                rta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        App.query = q;
+                        App.search(q);
+                    }
+                }
+            }
+            if App.recent-searches.length == 0: EmptyState {
+                icon: @image-url("icons/search.svg");
+                title: "Cosa vuoi ascoltare?";
+                text: "Brani, album, artisti, playlist e anche video e upload non ufficiali.";
+            }
+        }
+        if App.query != "" && App.search-loading: HorizontalLayout {
+            alignment: center;
+            padding: 60px;
+            Spinner { }
+        }
+        if App.query != "" && !App.search-loading && App.search-message != "": EmptyState {
+            icon: @image-url("icons/search.svg");
+            title: "Nessun risultato";
+            text: App.search-message;
+        }
+        if App.query != "" && !App.search-loading && (App.search-tab == 0 || App.search-tab == 4): TrackList {
+            tracks: App.search-tracks;
+            list: "search";
+        }
+        if App.query != "" && !App.search-loading && App.search-tab >= 1 && App.search-tab <= 3: CardGrid {
+            cards: App.search-cards;
+        }
+    }
+}
+
+export component ExplorePage inherits Page {
+    Content {
+        Text {
+            text: "Esplora";
+            font-size: 34px;
+            font-weight: 800;
+            color: Theme.text;
+            letter-spacing: -0.6px;
+        }
+        if App.explore-loading: HorizontalLayout {
+            alignment: center;
+            padding: 60px;
+            Spinner { }
+        }
+        for s in App.explore-shelves: ShelfView { shelf: s; }
+    }
+}
+
+export component LibraryPage inherits Page {
+    Content {
+        Text {
+            text: "La tua libreria";
+            font-size: 34px;
+            font-weight: 800;
+            color: Theme.text;
+            letter-spacing: -0.6px;
+        }
+        CardGrid {
+            cards: App.library-cards;
+            min-card: 160px;
+        }
+    }
+}
+
+export component DetailPage inherits Rectangle {
+    property <bool> renaming;
+    // sfondo sfumato con il colore della copertina (fisso dietro al contenuto)
+    Rectangle {
+        y: 0;
+        height: 420px;
+        background: @linear-gradient(180deg, App.d-tint.with-alpha(0.55) 0%, App.d-tint.with-alpha(0.0) 100%);
+    }
+    Page {
+        Content {
+            spacing: 28px;
+            HorizontalLayout {
+                spacing: 30px;
+                padding-top: 16px;
+                Cover {
+                    width: 220px;
+                    height: 220px;
+                    r: 16px;
+                    round: App.d-round;
+                    source: App.d-cover;
+                    has: App.d-has-cover;
+                    mosaic: App.d-mosaic;
+                    tint: App.d-kind == "liked" ? Theme.accent-lo : Theme.surface3;
+                    show-note: App.d-kind != "liked" && App.d-kind != "downloads";
+                    drop-shadow-blur: 40px;
+                    drop-shadow-color: #000c;
+                    if App.d-kind == "liked" && App.d-mosaic.length == 0: Image {
+                        source: @image-url("icons/heart-fill.svg");
+                        colorize: Theme.accent;
+                        width: 80px;
+                        height: 80px;
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                    }
+                    if App.d-kind == "downloads" && App.d-mosaic.length == 0: Image {
+                        source: @image-url("icons/download.svg");
+                        colorize: Theme.accent-hi;
+                        width: 76px;
+                        height: 76px;
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                    }
+                }
+                VerticalLayout {
+                    alignment: end;
+                    spacing: 10px;
+                    Text {
+                        text: App.d-kind == "album" ? "ALBUM" : App.d-kind == "artist" ? "ARTISTA" : App.d-kind == "genre" ? "MOOD E GENERI" : "PLAYLIST";
+                        font-size: 11.5px;
+                        font-weight: 700;
+                        letter-spacing: 1.2px;
+                        color: Theme.muted;
+                    }
+                    if !root.renaming: Text {
+                        text: App.d-title;
+                        font-size: App.d-title.character-count > 28 ? 34px : 50px;
+                        font-weight: 800;
+                        letter-spacing: -1px;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        max-height: 130px;
+                        overflow: elide;
+                    }
+                    if root.renaming: Rectangle {
+                        height: 56px;
+                        border-radius: 12px;
+                        background: Theme.surface2;
+                        border-width: 1px;
+                        border-color: Theme.accent;
+                        name-input := TextInput {
+                            x: 14px;
+                            width: parent.width - 28px;
+                            text: App.d-title;
+                            font-size: 28px;
+                            font-weight: 700;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                            single-line: true;
+                            init => {
+                                self.focus();
+                                self.select-all();
+                            }
+                            accepted => {
+                                App.rename-playlist(self.text);
+                                root.renaming = false;
+                            }
+                        }
+                    }
+                    Text {
+                        text: App.d-subtitle;
+                        font-size: 13.5px;
+                        color: Theme.muted;
+                        overflow: elide;
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        alignment: start;
+                        padding-top: 8px;
+                        if App.d-tracks.length > 0: Pill {
+                            text: "Riproduci";
+                            primary: true;
+                            has-icon: true;
+                            icon: @image-url("icons/play.svg");
+                            h: 46px;
+                            clicked => { App.play-detail(false); }
+                        }
+                        if App.d-tracks.length > 1: Pill {
+                            text: "Casuale";
+                            has-icon: true;
+                            icon: @image-url("icons/shuffle.svg");
+                            h: 46px;
+                            clicked => { App.play-detail(true); }
+                        }
+                        if App.d-tracks.length > 0 && App.d-kind != "downloads": Pill {
+                            text: "Scarica";
+                            has-icon: true;
+                            icon: @image-url("icons/download.svg");
+                            h: 46px;
+                            clicked => { App.download-detail(); }
+                        }
+                        if App.d-editable: IconButton {
+                            size: 46px;
+                            icon: @image-url("icons/edit.svg");
+                            clicked => { root.renaming = !root.renaming; }
+                        }
+                        if App.d-editable: IconButton {
+                            size: 46px;
+                            icon: @image-url("icons/trash.svg");
+                            clicked => { App.delete-playlist(); }
+                        }
+                    }
+                }
+            }
+            if App.d-loading: HorizontalLayout {
+                alignment: center;
+                padding: 50px;
+                Spinner { }
+            }
+            if !App.d-loading && App.d-error != "": EmptyState {
+                icon: @image-url("icons/note.svg");
+                title: "Ops";
+                text: App.d-error;
+            }
+            if !App.d-loading && App.d-tracks.length > 0 && App.d-kind == "artist": SectionTitle { text: "Brani popolari"; }
+            if !App.d-loading && App.d-tracks.length > 0: TrackList {
+                tracks: App.d-tracks;
+                list: "detail";
+                show-album: App.d-kind != "album";
+                show-cover: App.d-kind != "album";
+                editable: App.d-editable;
+            }
+            if !App.d-loading && App.d-tracks.length == 0 && App.d-shelves.length == 0 && App.d-error == "" && (App.d-kind == "local" || App.d-kind == "liked" || App.d-kind == "downloads"): EmptyState {
+                icon: App.d-kind == "liked" ? @image-url("icons/heart.svg") : App.d-kind == "downloads" ? @image-url("icons/download.svg") : @image-url("icons/playlist-add.svg");
+                title: App.d-kind == "liked" ? "Ancora nessun preferito" : App.d-kind == "downloads" ? "Nessun brano scaricato" : "Playlist vuota";
+                text: App.d-kind == "liked" ? "Tocca il cuore su un brano per ritrovarlo qui." : App.d-kind == "downloads" ? "Scarica brani, album o playlist per ascoltarli anche offline." : "Usa il menu … su un brano e scegli questa playlist.";
+            }
+            for s in App.d-shelves: ShelfView { shelf: s; }
+        }
+    }
+}
+
+component Toggle inherits Rectangle {
+    in property <bool> on;
+    callback toggled(bool);
+    width: 46px;
+    height: 26px;
+    border-radius: 13px;
+    background: on ? Theme.accent : Theme.surface3;
+    animate background { duration: Theme.fast; }
+    Rectangle {
+        width: 20px;
+        height: 20px;
+        border-radius: 10px;
+        y: 3px;
+        x: root.on ? parent.width - self.width - 3px : 3px;
+        background: root.on ? Theme.on-accent : Theme.muted;
+        animate x { duration: Theme.mid; easing: ease-out; }
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.toggled(!root.on); }
+    }
+}
+
+component Card inherits Rectangle {
+    border-radius: 18px;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.line;
+}
+
+component SettingRow inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> text;
+    spacing: 20px;
+    VerticalLayout {
+        alignment: center;
+        spacing: 3px;
+        horizontal-stretch: 1;
+        Text {
+            text: root.title;
+            font-size: 14.5px;
+            font-weight: 600;
+            color: Theme.text;
+        }
+        Text {
+            text: root.text;
+            font-size: 12.5px;
+            color: Theme.muted;
+            wrap: word-wrap;
+        }
+    }
+    @children
+}
+
+export component SettingsPage inherits Page {
+    Content {
+        Text {
+            text: "Impostazioni";
+            font-size: 34px;
+            font-weight: 800;
+            color: Theme.text;
+            letter-spacing: -0.6px;
+        }
+        Card {
+            VerticalLayout {
+                padding: 26px;
+                spacing: 18px;
+                SectionTitle { text: "Aspetto"; }
+                Text {
+                    text: "Il colore principale dell'app: pulsanti, cursori, brano in riproduzione.";
+                    font-size: 13px;
+                    color: Theme.muted;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: 14px;
+                    alignment: start;
+                    for c[i] in App.accents: VerticalLayout {
+                        spacing: 8px;
+                        Rectangle {
+                            width: 52px;
+                            height: 52px;
+                            border-radius: 26px;
+                            border-width: i == App.accent-index ? 3px : 0px;
+                            border-color: Theme.text;
+                            background: transparent;
+                            Rectangle {
+                                width: i == App.accent-index ? 40px : (sw.has-hover ? 46px : 44px);
+                                height: self.width;
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: self.width / 2;
+                                background: c;
+                                animate width { duration: Theme.fast; }
+                                if i == App.accent-index: Image {
+                                    source: @image-url("icons/check.svg");
+                                    width: 20px;
+                                    height: 20px;
+                                    x: (parent.width - self.width) / 2;
+                                    y: (parent.height - self.height) / 2;
+                                    colorize: #0A090D;
+                                }
+                            }
+                            sw := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { App.set-accent(i); }
+                            }
+                        }
+                        Text {
+                            text: App.accent-names[i];
+                            font-size: 11.5px;
+                            color: i == App.accent-index ? Theme.text : Theme.muted;
+                            horizontal-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+        Card {
+            VerticalLayout {
+                padding: 26px;
+                spacing: 20px;
+                HorizontalLayout {
+                    spacing: 12px;
+                    Image {
+                        source: @image-url("icons/eq.svg");
+                        width: 22px;
+                        height: 22px;
+                        colorize: Theme.accent-hi;
+                        y: (parent.height - self.height) / 2;
+                    }
+                    SectionTitle { text: "Equalizzatore"; vertical-alignment: center; }
+                    Rectangle { horizontal-stretch: 1; }
+                    Toggle {
+                        y: (parent.height - self.height) / 2;
+                        on: App.eq-enabled;
+                        toggled(v) => { App.set-eq-enabled(v); }
+                    }
+                }
+                Text {
+                    text: "Scegli un preset o muovi i cursori come vuoi: a sinistra i bassi, a destra gli alti. Doppio clic su un cursore per riportarlo a zero.";
+                    font-size: 13px;
+                    color: Theme.muted;
+                    wrap: word-wrap;
+                }
+                presets := Rectangle {
+                    property <int> cols: max(2, floor((self.width + 8px) / (150px + 8px)));
+                    property <length> w: (self.width - (cols - 1) * 8px) / cols;
+                    height: ceil(App.eq-presets.length / cols) * 44px - 8px;
+                    opacity: App.eq-enabled ? 1 : 0.4;
+                    for p[i] in App.eq-presets: Pill {
+                        x: mod(i, presets.cols) * (presets.w + 8px);
+                        y: floor(i / presets.cols) * 44px;
+                        width: presets.w;
+                        h: 36px;
+                        text: p;
+                        selected: i == App.eq-preset;
+                        clicked => { App.set-eq-preset(i); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    height: 250px;
+                    opacity: App.eq-enabled ? 1 : 0.4;
+                    for l[i] in ["31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"]: EqBand {
+                        label: l;
+                        value: App.eq-gains[i];
+                        changed(v) => { App.set-eq-band(i, v); }
+                    }
+                }
+            }
+        }
+        Card {
+            VerticalLayout {
+                padding: 26px;
+                spacing: 22px;
+                SectionTitle { text: "Riproduzione"; }
+                SettingRow {
+                    title: "Quando la coda finisce";
+                    text: "Vale per playlist, album e ricerche. Resta salvato anche quando chiudi l'app.";
+                    Segmented {
+                        width: 340px;
+                        y: (parent.height - self.height) / 2;
+                        items: ["Ricomincia", "Brani simili", "Fermati"];
+                        current: App.end-mode;
+                        picked(i) => { App.set-end-mode(i); }
+                    }
+                }
+                SettingRow {
+                    title: "Continua in background";
+                    text: "Chiudendo la finestra la musica continua e Drewzer resta vicino all'orologio, usando pochissima memoria.";
+                    Toggle {
+                        y: (parent.height - self.height) / 2;
+                        on: App.close-to-tray;
+                        toggled(v) => { App.set-close-to-tray(v); }
+                    }
+                }
+            }
+        }
+        Card {
+            VerticalLayout {
+                padding: 26px;
+                spacing: 22px;
+                SectionTitle { text: "Spazio e dati"; }
+                SettingRow {
+                    title: "Cache (brani e copertine)";
+                    text: App.cache-size + " · i brani ascoltati restano in cache per ripartire subito.";
+                    Pill {
+                        text: "Svuota";
+                        y: (parent.height - self.height) / 2;
+                        clicked => { App.clear-cache(); }
+                    }
+                }
+                SettingRow {
+                    title: "Cartella dati";
+                    text: App.data-dir;
+                    Pill {
+                        text: "Apri";
+                        y: (parent.height - self.height) / 2;
+                        clicked => { App.open-data-folder(); }
+                    }
+                }
+            }
+        }
+        Text {
+            text: "Drewzer 0.1 · musica da YouTube Music · testi da LRCLIB · " + App.ram-text;
+            font-size: 12px;
+            color: Theme.faint;
+        }
+    }
+}

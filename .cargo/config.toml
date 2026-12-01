@@ -1,0 +1,11 @@
+[build]
+target = "x86_64-pc-windows-gnu"
+
+[target.x86_64-pc-windows-gnu]
+linker = "D:/dev/winlibs/mingw64/bin/gcc.exe"
+ar = "D:/dev/winlibs/mingw64/bin/ar.exe"
+
+[env]
+CC_x86_64_pc_windows_gnu = "D:/dev/winlibs/mingw64/bin/gcc.exe"
+CXX_x86_64_pc_windows_gnu = "D:/dev/winlibs/mingw64/bin/g++.exe"
+AR_x86_64_pc_windows_gnu = "D:/dev/winlibs/mingw64/bin/ar.exe"

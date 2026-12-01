@@ -1,0 +1,903 @@
+import { Theme, App, TrackRow, CardRow, Shelf, PickRow } from "theme.slint";
+
+export component Icon inherits Image {
+    in property <length> size: 20px;
+    width: size;
+    height: size;
+    image-fit: contain;
+}
+
+export component IconButton inherits Rectangle {
+    in property <image> icon;
+    in property <length> size: 40px;
+    in property <length> icon-size: 20px;
+    in property <color> tint: Theme.muted;
+    in property <bool> active;
+    in property <bool> filled;
+    in property <bool> enabled: true;
+    callback clicked();
+    width: size;
+    height: size;
+    border-radius: self.height / 2;
+    background: filled ? (ta.pressed ? Theme.accent.darker(0.15) : ta.has-hover ? Theme.accent-hi : Theme.accent) : (ta.pressed ? #ffffff18 : ta.has-hover ? #ffffff0e : transparent);
+    opacity: enabled ? 1 : 0.35;
+    animate background { duration: Theme.fast; }
+    Image {
+        source: root.icon;
+        width: root.icon-size;
+        height: root.icon-size;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        colorize: root.filled ? Theme.on-accent : root.active ? Theme.accent-hi : (ta.has-hover ? Theme.text : root.tint);
+        animate colorize { duration: Theme.fast; }
+    }
+    ta := TouchArea {
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            if root.enabled {
+                root.clicked();
+            }
+        }
+    }
+}
+
+export component Pill inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> has-icon;
+    in property <bool> primary;
+    in property <bool> selected;
+    in property <length> h: 40px;
+    callback clicked();
+    height: h;
+    border-radius: self.height / 2;
+    background: primary ? (ta.pressed ? Theme.accent.darker(0.15) : ta.has-hover ? Theme.accent-hi : Theme.accent) : selected ? Theme.text : (ta.has-hover ? Theme.surface3 : Theme.surface2);
+    border-width: (primary || selected) ? 0 : 1px;
+    border-color: Theme.line;
+    animate background { duration: Theme.fast; }
+    HorizontalLayout {
+        padding-left: has-icon ? 14px : 18px;
+        padding-right: 18px;
+        spacing: 8px;
+        alignment: center;
+        if root.has-icon: Image {
+            source: root.icon;
+            width: 18px;
+            height: 18px;
+            y: (parent.height - self.height) / 2;
+            colorize: (root.primary || root.selected) ? Theme.on-accent : Theme.text;
+        }
+        Text {
+            text: root.text;
+            vertical-alignment: center;
+            font-size: 13.5px;
+            font-weight: 600;
+            color: (root.primary || root.selected) ? Theme.on-accent : Theme.text;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component Cover inherits Rectangle {
+    in property <image> source;
+    in property <bool> has;
+    in property <bool> round;
+    in property <length> r: 8px;
+    in property <[image]> mosaic;
+    in property <color> tint: Theme.surface3;
+    in property <bool> show-note: true;
+    border-radius: round ? self.width / 2 : r;
+    clip: true;
+    background: tint;
+    if root.show-note && !root.has && root.mosaic.length == 0: Image {
+        source: @image-url("icons/note.svg");
+        colorize: Theme.faint;
+        width: parent.width * 0.34;
+        height: self.width;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+    if !root.has && root.mosaic.length > 0 && root.mosaic.length < 4: Image {
+        source: root.mosaic[0];
+        width: parent.width;
+        height: parent.height;
+        image-fit: cover;
+    }
+    if !root.has && root.mosaic.length >= 4: Rectangle {
+        for m[i] in root.mosaic: Image {
+            source: m;
+            x: mod(i, 2) * parent.width / 2;
+            y: floor(i / 2) * parent.height / 2;
+            width: parent.width / 2;
+            height: parent.height / 2;
+            image-fit: cover;
+        }
+    }
+    if root.has: Image {
+        source: root.source;
+        width: parent.width;
+        height: parent.height;
+        image-fit: cover;
+        image-rendering: smooth;
+    }
+}
+
+export component Spinner inherits Rectangle {
+    in property <length> size: 28px;
+    width: size;
+    height: size;
+    // tre puntini che pulsano
+    property <duration> t: animation-tick();
+    for i in 3: Rectangle {
+        width: root.size / 5;
+        height: self.width;
+        border-radius: self.width / 2;
+        x: i * root.size * 0.38;
+        y: (root.height - self.height) / 2;
+        background: Theme.accent;
+        opacity: 0.25 + 0.75 * abs(sin((root.t / 1ms) * 0.3deg + i * 60deg));
+    }
+}
+
+export component TabBar inherits HorizontalLayout {
+    in property <[string]> tabs;
+    in property <int> current;
+    callback picked(int);
+    spacing: 8px;
+    alignment: start;
+    for t[i] in root.tabs: Pill {
+        text: t;
+        h: 36px;
+        selected: i == root.current;
+        clicked => { root.picked(i); }
+    }
+}
+
+export component Segmented inherits Rectangle {
+    in property <[string]> items;
+    in property <int> current;
+    in property <length> item-h: 34px;
+    callback picked(int);
+    height: item-h + 8px;
+    border-radius: 12px;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.line;
+    HorizontalLayout {
+        padding: 4px;
+        spacing: 4px;
+        for it[i] in root.items: Rectangle {
+            min-width: st.preferred-width + 30px;
+            horizontal-stretch: 1;
+            border-radius: 9px;
+            background: i == root.current ? Theme.accent : (sta.has-hover ? Theme.surface3 : transparent);
+            animate background { duration: Theme.fast; }
+            st := Text {
+                text: it;
+                font-size: 12.5px;
+                font-weight: 600;
+                color: i == root.current ? Theme.on-accent : Theme.text;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            sta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.picked(i); }
+            }
+        }
+    }
+}
+
+export component HSlider inherits Rectangle {
+    in-out property <float> value: 0.5;
+    in property <color> fill: Theme.text;
+    callback moved(float);
+    height: 20px;
+    property <bool> hot: sta.has-hover || sta.pressed;
+    Rectangle {
+        y: (parent.height - self.height) / 2;
+        height: root.hot ? 5px : 4px;
+        border-radius: 3px;
+        background: Theme.line;
+        Rectangle {
+            x: 0;
+            width: parent.width * clamp(root.value, 0, 1);
+            border-radius: 3px;
+            background: root.hot ? Theme.accent : root.fill;
+        }
+    }
+    Rectangle {
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        background: Theme.text;
+        x: parent.width * clamp(root.value, 0, 1) - self.width / 2;
+        y: (parent.height - self.height) / 2;
+        opacity: root.hot ? 1 : 0;
+        animate opacity { duration: Theme.fast; }
+    }
+    sta := TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                root.value = clamp(self.mouse-x / root.width, 0, 1);
+                root.moved(root.value);
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.value = clamp(self.mouse-x / root.width, 0, 1);
+                root.moved(root.value);
+            }
+        }
+        scroll-event(e) => {
+            root.value = clamp(root.value + (e.delta-y > 0 ? 0.05 : -0.05), 0, 1);
+            root.moved(root.value);
+            accept
+        }
+    }
+}
+
+/// Slider verticale per l'equalizzatore (-12..+12 dB).
+export component EqBand inherits VerticalLayout {
+    in property <float> value;
+    in property <string> label;
+    callback changed(float);
+    spacing: 8px;
+    alignment: stretch;
+    Text {
+        text: (root.value >= 0 ? "+" : "") + round(root.value * 10) / 10;
+        font-size: 11px;
+        color: Theme.muted;
+        horizontal-alignment: center;
+    }
+    track := Rectangle {
+        min-height: 160px;
+        vertical-stretch: 1;
+        property <float> frac: (12 - root.value) / 24;
+        Rectangle {
+            width: 4px;
+            x: (parent.width - self.width) / 2;
+            border-radius: 2px;
+            background: Theme.line;
+        }
+        // linea dello zero
+        Rectangle {
+            width: 14px;
+            height: 1px;
+            x: (parent.width - self.width) / 2;
+            y: parent.height / 2;
+            background: Theme.faint;
+        }
+        Rectangle {
+            width: 4px;
+            x: (parent.width - self.width) / 2;
+            y: min(parent.height / 2, parent.height * track.frac);
+            height: abs(parent.height * track.frac - parent.height / 2);
+            border-radius: 2px;
+            background: Theme.accent;
+        }
+        Rectangle {
+            width: 18px;
+            height: 18px;
+            border-radius: 9px;
+            x: (parent.width - self.width) / 2;
+            y: parent.height * track.frac - self.height / 2;
+            background: eta.pressed ? Theme.accent-hi : Theme.text;
+            drop-shadow-blur: 8px;
+            drop-shadow-color: #0008;
+        }
+        eta := TouchArea {
+            mouse-cursor: pointer;
+            function set-from(py: length) {
+                root.changed(clamp(12 - (py / track.height) * 24, -12, 12));
+            }
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                    self.set-from(self.mouse-y);
+                }
+            }
+            moved => {
+                if self.pressed {
+                    self.set-from(self.mouse-y);
+                }
+            }
+            double-clicked => { root.changed(0); }
+            scroll-event(e) => {
+                root.changed(clamp(root.value + (e.delta-y > 0 ? 0.5 : -0.5), -12, 12));
+                accept
+            }
+        }
+    }
+    Text {
+        text: root.label;
+        font-size: 11px;
+        color: Theme.muted;
+        horizontal-alignment: center;
+    }
+}
+
+component MenuEntry inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> danger;
+    callback clicked();
+    height: 36px;
+    border-radius: 8px;
+    background: mta.has-hover ? Theme.surface3 : transparent;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 12px;
+        spacing: 10px;
+        Image {
+            source: root.icon;
+            width: 16px;
+            height: 16px;
+            y: (parent.height - self.height) / 2;
+            colorize: root.danger ? Theme.danger : Theme.muted;
+        }
+        Text {
+            text: root.text;
+            font-size: 13px;
+            color: root.danger ? Theme.danger : Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    mta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// Riga brano: click = riproduci; cuore; menu "…" con tutte le azioni.
+export component TrackItem inherits Rectangle {
+    in property <TrackRow> trk;
+    in property <string> list;
+    in property <int> index;
+    in property <bool> show-album: true;
+    in property <bool> show-cover: true;
+    in property <bool> editable;
+    height: 60px;
+    border-radius: 10px;
+    background: trk.playing ? Theme.accent.with-alpha(0.1) : (rta.has-hover ? Theme.surface2 : transparent);
+    animate background { duration: Theme.fast; }
+
+    rta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { App.play-in(root.list, root.index); }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
+                menu.show();
+            }
+        }
+    }
+
+    HorizontalLayout {
+        x: 0;
+        width: root.width;
+        height: root.height;
+        padding-left: 8px;
+        padding-right: 6px;
+        spacing: 12px;
+        Rectangle {
+            width: 26px;
+            if !trk.playing: Text {
+                text: trk.num > 0 ? trk.num : "";
+                font-size: 13px;
+                color: Theme.faint;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            if trk.playing: Image {
+                source: @image-url("icons/volume.svg");
+                width: 16px;
+                height: 16px;
+                colorize: Theme.accent-hi;
+            }
+        }
+        if root.show-cover: Cover {
+            width: 44px;
+            height: 44px;
+            y: 8px;
+            r: 7px;
+            source: trk.cover;
+            has: trk.has-cover;
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 3;
+            Text {
+                text: trk.title;
+                font-size: 14px;
+                font-weight: 600;
+                color: trk.playing ? Theme.accent-hi : Theme.text;
+                overflow: elide;
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                if trk.video: Rectangle {
+                    width: vt.preferred-width + 10px;
+                    height: 16px;
+                    y: 1px;
+                    border-radius: 4px;
+                    background: Theme.accent-lo;
+                    vt := Text {
+                        text: "VIDEO";
+                        font-size: 9.5px;
+                        font-weight: 700;
+                        color: Theme.accent-hi;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+                if trk.downloaded: Image {
+                    source: @image-url("icons/downloaded.svg");
+                    width: 13px;
+                    height: 13px;
+                    y: 2px;
+                    colorize: Theme.accent-hi;
+                }
+                Text {
+                    text: trk.artists;
+                    font-size: 12.5px;
+                    color: Theme.muted;
+                    overflow: elide;
+                }
+            }
+        }
+        if root.show-album && root.width > 720px: Text {
+            text: trk.album;
+            horizontal-stretch: 2;
+            font-size: 12.5px;
+            color: Theme.muted;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        IconButton {
+            y: 10px;
+            icon: trk.liked ? @image-url("icons/heart-fill.svg") : @image-url("icons/heart.svg");
+            icon-size: 17px;
+            tint: trk.liked ? Theme.accent : (rta.has-hover ? Theme.muted : #0000);
+            active: trk.liked;
+            clicked => { App.toggle-like(trk.id); }
+        }
+        Text {
+            width: 44px;
+            text: trk.duration;
+            font-size: 12.5px;
+            color: Theme.muted;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+        IconButton {
+            y: 10px;
+            icon: @image-url("icons/more.svg");
+            icon-size: 18px;
+            tint: rta.has-hover ? Theme.muted : #0000;
+            clicked => { menu.show(); }
+        }
+    }
+
+    menu := PopupWindow {
+        x: root.width - 250px;
+        y: root.height - 4px;
+        width: 240px;
+        close-policy: close-on-click-outside;
+        Rectangle {
+            border-radius: 12px;
+            background: Theme.surface2;
+            border-width: 1px;
+            border-color: Theme.line;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #000a;
+            VerticalLayout {
+                padding: 6px;
+                spacing: 0px;
+                MenuEntry {
+                    text: "Riproduci dopo";
+                    icon: @image-url("icons/queue.svg");
+                    clicked => { App.play-next(trk.id); menu.close(); }
+                }
+                MenuEntry {
+                    text: "Aggiungi alla coda";
+                    icon: @image-url("icons/plus.svg");
+                    clicked => { App.add-queue(trk.id); menu.close(); }
+                }
+                MenuEntry {
+                    text: "Radio dal brano";
+                    icon: @image-url("icons/radio.svg");
+                    clicked => { App.radio(trk.id); menu.close(); }
+                }
+                MenuEntry {
+                    text: trk.downloaded ? "Scaricato" : "Scarica";
+                    icon: trk.downloaded ? @image-url("icons/downloaded.svg") : @image-url("icons/download.svg");
+                    clicked => { App.download(trk.id); menu.close(); }
+                }
+                if trk.album != "": MenuEntry {
+                    text: "Vai all'album";
+                    icon: @image-url("icons/disc.svg");
+                    clicked => { App.go-album(trk.id); menu.close(); }
+                }
+                MenuEntry {
+                    text: "Vai all'artista";
+                    icon: @image-url("icons/user.svg");
+                    clicked => { App.go-artist(trk.id); menu.close(); }
+                }
+                if root.editable: MenuEntry {
+                    text: "Rimuovi dalla playlist";
+                    icon: @image-url("icons/trash.svg");
+                    danger: true;
+                    clicked => { App.remove-from-playlist(trk.id); menu.close(); }
+                }
+                Rectangle {
+                    height: 1px;
+                    background: Theme.line;
+                }
+                Text {
+                    text: "AGGIUNGI A PLAYLIST";
+                    font-size: 10.5px;
+                    font-weight: 700;
+                    color: Theme.faint;
+                    height: 28px;
+                    vertical-alignment: center;
+                    horizontal-alignment: left;
+                }
+                for p in App.pick-playlists: MenuEntry {
+                    text: p.name;
+                    icon: @image-url("icons/playlist-add.svg");
+                    clicked => { App.add-to-playlist(trk.id, p.id); menu.close(); }
+                }
+                MenuEntry {
+                    text: "Nuova playlist…";
+                    icon: @image-url("icons/plus.svg");
+                    clicked => {
+                        menu.close();
+                        App.dialog-track = trk.id;
+                        App.dialog-open = true;
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component TrackList inherits VerticalLayout {
+    in property <[TrackRow]> tracks;
+    in property <string> list;
+    in property <bool> show-album: true;
+    in property <bool> show-cover: true;
+    in property <bool> editable;
+    in property <int> limit: 100000;
+    spacing: 2px;
+    for t[i] in root.tracks: TrackItem {
+        visible: i < root.limit;
+        height: i < root.limit ? 60px : 0px;
+        trk: t;
+        index: i;
+        list: root.list;
+        show-album: root.show-album;
+        show-cover: root.show-cover;
+        editable: root.editable;
+    }
+}
+
+export component CardItem inherits Rectangle {
+    in property <CardRow> card;
+    in property <length> side: 170px;
+    width: side;
+    height: side + 58px;
+    property <bool> hot: cta.has-hover;
+    Rectangle {
+        x: -8px;
+        y: -8px;
+        width: parent.width + 16px;
+        height: parent.height + 8px;
+        border-radius: 14px;
+        background: root.hot ? Theme.surface2 : transparent;
+        animate background { duration: Theme.fast; }
+    }
+    cover := Cover {
+        x: 0;
+        y: 0;
+        width: root.side;
+        height: root.side;
+        r: 12px;
+        round: card.round;
+        source: card.cover;
+        has: card.has-cover;
+        mosaic: card.mosaic;
+        tint: card.kind == "liked" ? Theme.accent-lo : Theme.surface3;
+        show-note: card.kind != "liked" && card.kind != "downloads" && card.kind != "new";
+        if card.kind == "liked" && card.mosaic.length == 0: Image {
+            source: @image-url("icons/heart-fill.svg");
+            colorize: Theme.accent;
+            width: parent.width * 0.36;
+            height: self.width;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+        }
+        if card.kind == "downloads" && card.mosaic.length == 0: Image {
+            source: @image-url("icons/download.svg");
+            colorize: Theme.accent-hi;
+            width: parent.width * 0.34;
+            height: self.width;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+        }
+        if (card.kind == "liked" || card.kind == "downloads") && card.mosaic.length > 0: Rectangle {
+            x: 10px;
+            y: parent.height - self.height - 10px;
+            width: 34px;
+            height: 34px;
+            border-radius: 17px;
+            background: Theme.accent;
+            drop-shadow-blur: 10px;
+            drop-shadow-color: #0009;
+            Image {
+                source: card.kind == "liked" ? @image-url("icons/heart-fill.svg") : @image-url("icons/download.svg");
+                width: 16px;
+                height: 16px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                colorize: Theme.on-accent;
+            }
+        }
+        if card.kind == "new": Image {
+            source: @image-url("icons/plus.svg");
+            colorize: Theme.muted;
+            width: parent.width * 0.3;
+            height: self.width;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+        }
+    }
+    cta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { App.open-card(card.kind, card.id); }
+    }
+    if card.kind != "new" && card.kind != "artist" && card.kind != "genre": IconButton {
+        x: root.side - self.width - 10px;
+        y: root.side - self.height - 10px - (root.hot ? 0px : -6px);
+        size: 44px;
+        icon-size: 18px;
+        filled: true;
+        icon: @image-url("icons/play.svg");
+        opacity: root.hot ? 1 : 0;
+        animate opacity, y { duration: Theme.mid; easing: ease-out; }
+        drop-shadow-blur: 12px;
+        drop-shadow-color: #0009;
+        clicked => { App.play-card(card.kind, card.id); }
+    }
+    Text {
+        x: 0;
+        y: root.side + 10px;
+        width: root.side;
+        text: card.title;
+        font-size: 14px;
+        font-weight: 600;
+        color: Theme.text;
+        overflow: elide;
+        horizontal-alignment: card.round ? center : left;
+    }
+    Text {
+        x: 0;
+        y: root.side + 31px;
+        width: root.side;
+        text: card.subtitle;
+        font-size: 12.5px;
+        color: Theme.muted;
+        overflow: elide;
+        horizontal-alignment: card.round ? center : left;
+    }
+}
+
+/// Griglia di card che va a capo in base alla larghezza.
+export component CardGrid inherits Rectangle {
+    in property <[CardRow]> cards;
+    in property <int> max-rows: 0;
+    in property <length> min-card: 160px;
+    in property <length> gap: 22px;
+    property <int> cols: max(2, floor((self.width + gap) / (min-card + gap)));
+    property <length> side: (self.width - (cols - 1) * gap) / cols;
+    property <int> rows: ceil(cards.length / cols);
+    property <int> shown-rows: max-rows > 0 ? min(rows, max-rows) : rows;
+    height: shown-rows > 0 ? shown-rows * (side + 58px + gap) - gap : 0px;
+    for c[i] in root.cards: CardItem {
+        visible: floor(i / root.cols) < root.shown-rows;
+        x: mod(i, root.cols) * (root.side + root.gap);
+        y: floor(i / root.cols) * (root.side + 58px + root.gap);
+        side: root.side;
+        card: c;
+    }
+}
+
+/// Tessere colorate per mood e generi.
+export component GenreGrid inherits Rectangle {
+    in property <[CardRow]> cards;
+    in property <length> gap: 12px;
+    property <int> cols: max(2, floor((self.width + gap) / (180px + gap)));
+    property <length> w: (self.width - (cols - 1) * gap) / cols;
+    height: cards.length > 0 ? ceil(cards.length / cols) * (64px + gap) - gap : 0px;
+    for c[i] in root.cards: Rectangle {
+        x: mod(i, root.cols) * (root.w + root.gap);
+        y: floor(i / root.cols) * (64px + root.gap);
+        width: root.w;
+        height: 64px;
+        border-radius: 12px;
+        clip: true;
+        background: gta.has-hover ? c.tint.brighter(0.15) : c.tint;
+        animate background { duration: Theme.fast; }
+        Rectangle {
+            x: 0;
+            width: 6px;
+            background: c.tint.brighter(0.6);
+        }
+        Text {
+            x: 18px;
+            width: parent.width - 26px;
+            text: c.title;
+            font-size: 14.5px;
+            font-weight: 700;
+            color: #ffffff;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        gta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { App.open-card(c.kind, c.id); }
+        }
+    }
+}
+
+export component SectionTitle inherits Text {
+    font-size: 21px;
+    font-weight: 700;
+    color: Theme.text;
+    letter-spacing: -0.2px;
+}
+
+export component ShelfView inherits VerticalLayout {
+    in property <Shelf> shelf;
+    property <bool> expanded;
+    spacing: 14px;
+    alignment: start;
+    HorizontalLayout {
+        SectionTitle { text: shelf.title; vertical-alignment: center; }
+        Rectangle { horizontal-stretch: 1; }
+        if (shelf.kind == 0 && shelf.cards.length > 6) || (shelf.kind == 1 && shelf.tracks.length > 5): Text {
+            text: root.expanded ? "Mostra meno" : "Mostra tutto";
+            font-size: 13px;
+            font-weight: 600;
+            color: sta.has-hover ? Theme.text : Theme.muted;
+            vertical-alignment: center;
+            sta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.expanded = !root.expanded; }
+            }
+        }
+    }
+    if shelf.kind == 0: CardGrid {
+        cards: shelf.cards;
+        max-rows: root.expanded ? 0 : 1;
+    }
+    if shelf.kind == 1: TrackList {
+        tracks: shelf.tracks;
+        list: shelf.list;
+        limit: root.expanded ? 100 : 5;
+        show-album: false;
+    }
+    if shelf.kind == 2: GenreGrid {
+        cards: shelf.cards;
+    }
+}
+
+export component SearchBox inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <string> placeholder: "Cerca brani, album, artisti, video";
+    callback edited(string);
+    callback accepted(string);
+    callback focused();
+    height: 44px;
+    border-radius: 22px;
+    background: input.has-focus ? Theme.surface2 : (sta.has-hover ? Theme.surface2 : Theme.surface);
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.accent : Theme.line;
+    animate border-color, background { duration: Theme.fast; }
+    public function grab() {
+        input.focus();
+        input.select-all();
+    }
+    sta := TouchArea {
+        mouse-cursor: MouseCursor.text;
+        clicked => { input.focus(); }
+    }
+    Image {
+        source: @image-url("icons/search.svg");
+        x: 16px;
+        y: (parent.height - self.height) / 2;
+        width: 18px;
+        height: 18px;
+        colorize: input.has-focus ? Theme.text : Theme.muted;
+    }
+    input := TextInput {
+        x: 46px;
+        width: parent.width - 46px - (input.text != "" ? 40px : 16px);
+        height: parent.height;
+        vertical-alignment: center;
+        font-size: 14px;
+        color: Theme.text;
+        selection-background-color: Theme.accent.with-alpha(0.45);
+        single-line: true;
+        edited => { root.edited(self.text); }
+        accepted => { root.accepted(self.text); }
+        changed has-focus => {
+            if self.has-focus {
+                root.focused();
+            }
+        }
+    }
+    if input.text == "": Text {
+        x: 46px;
+        height: parent.height;
+        text: root.placeholder;
+        font-size: 14px;
+        color: Theme.faint;
+        vertical-alignment: center;
+    }
+    if input.text != "": IconButton {
+        x: parent.width - self.width - 6px;
+        y: (parent.height - self.height) / 2;
+        size: 32px;
+        icon-size: 15px;
+        icon: @image-url("icons/close.svg");
+        clicked => {
+            input.text = "";
+            root.edited("");
+            input.focus();
+        }
+    }
+}
+
+/// Barra di avanzamento a forma d'onda, cliccabile/trascinabile.
+export component Waveform inherits Rectangle {
+    in property <[float]> peaks;
+    in property <float> progress;
+    in property <color> played: Theme.accent;
+    in property <color> rest: #ffffff26;
+    callback seek(float);
+    property <int> n: peaks.length > 0 ? peaks.length : 90;
+    property <float> shown: wta.pressed ? clamp(wta.mouse-x / self.width, 0, 1) : progress;
+    height: 56px;
+    // fallback: barre generiche finché la forma reale non è pronta
+    for p[i] in (root.peaks.length > 0 ? root.peaks : [0.35, 0.5, 0.42, 0.6, 0.55, 0.7, 0.48, 0.62, 0.4, 0.58, 0.66, 0.5, 0.44, 0.7, 0.6, 0.52, 0.38, 0.62, 0.55, 0.47, 0.64, 0.5, 0.42, 0.58, 0.68, 0.52, 0.45, 0.6, 0.5, 0.4]): Rectangle {
+        property <int> cnt: root.peaks.length > 0 ? root.peaks.length : 30;
+        property <length> slot: root.width / cnt;
+        x: i * slot;
+        width: max(1.5px, slot - (slot > 5px ? 2px : 1px));
+        height: max(3px, root.height * p);
+        y: (root.height - self.height) / 2;
+        border-radius: min(self.width / 2, 2px);
+        background: (i + 0.5) / cnt <= root.shown ? root.played : root.rest;
+        opacity: root.peaks.length > 0 ? 1 : 0.5;
+    }
+    if wta.has-hover || wta.pressed: Rectangle {
+        x: clamp(wta.mouse-x, 0, root.width) - 1px;
+        width: 2px;
+        background: Theme.text;
+        opacity: 0.8;
+    }
+    wta := TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                root.seek(clamp(self.mouse-x / root.width, 0, 1));
+            }
+        }
+    }
+}

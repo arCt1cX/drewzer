@@ -1,0 +1,226 @@
+// Tema, strutture dati e stato globale condiviso con Rust.
+
+export global Theme {
+    out property <color> bg: #0A090D;
+    out property <color> bg2: #0E0C12;
+    out property <color> surface: #141119;
+    out property <color> surface2: #1B1623;
+    out property <color> surface3: #241D2F;
+    out property <color> line: #2A2236;
+    out property <color> text: #F2EEF8;
+    out property <color> muted: #A69DB8;
+    out property <color> faint: #6E6680;
+    in property <color> accent: #A26BFF;
+    in property <color> accent-hi: #C3A2FF;
+    in property <color> accent-lo: #2A1748;
+    out property <color> on-accent: #0A090D;
+    out property <color> danger: #FF6B81;
+    out property <length> radius: 14px;
+    out property <duration> fast: 120ms;
+    out property <duration> mid: 220ms;
+}
+
+export struct TrackRow {
+    id: string,
+    title: string,
+    artists: string,
+    album: string,
+    duration: string,
+    cover: image,
+    has-cover: bool,
+    cover-url: string,
+    liked: bool,
+    downloaded: bool,
+    video: bool,
+    playing: bool,
+    num: int,
+}
+
+export struct CardRow {
+    kind: string,
+    id: string,
+    title: string,
+    subtitle: string,
+    cover: image,
+    has-cover: bool,
+    cover-url: string,
+    round: bool,
+    tint: color,
+    // mosaico (playlist locali): fino a 4 copertine
+    mosaic: [image],
+}
+
+export struct Shelf {
+    title: string,
+    // 0 = card, 1 = brani, 2 = generi (tessere colorate)
+    kind: int,
+    list: string,
+    cards: [CardRow],
+    tracks: [TrackRow],
+}
+
+export struct LyricRow {
+    text: string,
+    ms: int,
+}
+
+export struct PickRow {
+    id: int,
+    name: string,
+}
+
+export global App {
+    // ---- navigazione ----
+    // 0 home, 1 cerca, 2 esplora, 3 libreria, 4 dettaglio, 5 impostazioni
+    in-out property <int> page: 0;
+    in-out property <bool> player-open: false;
+    in property <bool> can-back: false;
+    in property <string> greeting: "Ciao";
+
+    // ---- home / libreria ----
+    in property <[CardRow]> my-playlists;
+    in property <[Shelf]> home-shelves;
+    in property <[CardRow]> library-cards;
+
+    // ---- ricerca ----
+    in-out property <string> query;
+    in-out property <int> search-tab: 0;
+    in property <[TrackRow]> search-tracks;
+    in property <[CardRow]> search-cards;
+    in property <bool> search-loading;
+    in property <string> search-message;
+    in property <[string]> suggestions;
+    in property <[string]> recent-searches;
+
+    // ---- esplora ----
+    in property <[Shelf]> explore-shelves;
+    in property <bool> explore-loading;
+
+    // ---- dettaglio (album / artista / playlist / genere / preferiti / download) ----
+    in property <string> d-kind;
+    in property <string> d-title;
+    in property <string> d-subtitle;
+    in property <image> d-cover;
+    in property <bool> d-has-cover;
+    in property <bool> d-round;
+    in property <color> d-tint: #2A1748;
+    in property <[image]> d-mosaic;
+    in property <[TrackRow]> d-tracks;
+    in property <[Shelf]> d-shelves;
+    in property <bool> d-loading;
+    in property <bool> d-editable;
+    in property <string> d-error;
+
+    // ---- riproduzione ----
+    in property <bool> has-track;
+    in property <bool> playing;
+    in property <bool> buffering;
+    in property <string> np-id;
+    in property <string> np-title;
+    in property <string> np-artists;
+    in property <string> np-album;
+    in property <image> np-cover;
+    in property <bool> np-has-cover;
+    in property <color> np-color: #6B3FA0;
+    in property <bool> np-liked;
+    in property <bool> np-downloaded;
+    in property <float> position;
+    in property <float> duration;
+    in property <string> pos-text: "0:00";
+    in property <string> dur-text: "0:00";
+    in property <[float]> waveform;
+    in-out property <float> volume: 0.8;
+    in property <bool> shuffle;
+    in property <bool> repeat-one;
+    in property <int> end-mode: 1;
+    in property <string> context-name;
+
+    // testo
+    in property <[LyricRow]> lyrics;
+    in property <int> lyric-index: -1;
+    in property <bool> lyrics-synced;
+    // 0 caricamento, 1 ok, 2 non disponibile
+    in property <int> lyrics-state: 2;
+    in property <string> lyrics-source;
+    in-out property <int> right-tab: 0;
+
+    // coda
+    in property <[TrackRow]> queue;
+    in property <int> queue-index;
+
+    // ---- impostazioni ----
+    in property <[float]> eq-gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    in property <[string]> eq-presets;
+    in property <int> eq-preset: 0;
+    in property <bool> eq-enabled: true;
+    in property <bool> close-to-tray: true;
+    in property <[color]> accents;
+    in property <[string]> accent-names;
+    in property <int> accent-index: 0;
+    in property <string> cache-size;
+    in property <string> data-dir;
+    in property <string> ram-text;
+
+    // ---- feedback ----
+    in property <string> toast;
+    in property <int> toast-serial;
+    in property <[PickRow]> pick-playlists;
+    in-out property <bool> dialog-open;
+    in-out property <string> dialog-track;
+
+    // ---- callback: navigazione ----
+    callback nav(int);
+    callback back();
+    callback open-card(string, string);
+    callback play-card(string, string);
+
+    // ---- callback: ricerca ----
+    callback search(string);
+    callback query-edited(string);
+    callback set-search-tab(int);
+
+    // ---- callback: brani ----
+    callback play-in(string, int);
+    callback toggle-like(string);
+    callback download(string);
+    callback add-queue(string);
+    callback play-next(string);
+    callback radio(string);
+    callback go-album(string);
+    callback go-artist(string);
+    callback add-to-playlist(string, int);
+    callback new-playlist(string, string);
+    callback remove-from-playlist(string);
+
+    // ---- callback: dettaglio ----
+    callback play-detail(bool);
+    callback download-detail();
+    callback rename-playlist(string);
+    callback delete-playlist();
+
+    // ---- callback: player ----
+    callback play-pause();
+    callback next();
+    callback prev();
+    callback seek(float);
+    callback set-volume(float);
+    callback toggle-shuffle();
+    callback toggle-repeat();
+    callback set-end-mode(int);
+    callback jump-queue(int);
+    callback remove-queue(int);
+    callback seek-lyric(int);
+    callback np-like();
+    callback np-download();
+    callback open-np-artist();
+    callback open-np-album();
+
+    // ---- callback: impostazioni ----
+    callback set-eq-band(int, float);
+    callback set-eq-preset(int);
+    callback set-eq-enabled(bool);
+    callback set-close-to-tray(bool);
+    callback set-accent(int);
+    callback clear-cache();
+    callback open-data-folder();
+}
