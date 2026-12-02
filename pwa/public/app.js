@@ -105,7 +105,7 @@ function trackRows(page, key, list, opts = {}) {
       <span class="eq"><i></i><i></i><i></i></span>
       ${isLiked(t.id) ? `<svg class="heartS" viewBox="0 0 24 24"><path d="${P.heart}"/></svg>` : ""}
       ${dlBadge(t.id)}
-      ${opts.dur && t.duration ? `<span class="dur">${fmt(t.duration)}</span>` : ""}
+      ${t.duration ? `<span class="dur">${fmt(t.duration)}</span>` : ""}
       <button class="dots" data-more="${key}" data-i="${i}" aria-label="Altro">${ic("dots")}</button>
     </div>`).join("")}</div>`;
 }
@@ -323,11 +323,13 @@ PAGES.home = {
     h += `<div id="homeRemote">${spinner()}</div>`;
     page.el.innerHTML = h;
     page.actions = { recent: () => nav.push("recent"), library: () => nav.push("library"), menu: () => openDrawer(), search: () => nav.push("search") };
-    api("home", 1800e3).then((d) => {
-      const box = $("#homeRemote", page.el);
-      if (!box) return;
-      box.innerHTML = sections(page, d.sections || []);
-    }).catch(() => { const box = $("#homeRemote", page.el); if (box) box.innerHTML = ""; });
+    const saved = DB.get("home", null);
+    const show = (d) => { const box = $("#homeRemote", page.el); if (box) box.innerHTML = sections(page, d.sections || []); };
+    if (saved?.d) show(saved.d);
+    if (!saved || Date.now() - saved.t > 30 * 60e3) {
+      api("home", 1800e3).then((d) => { DB.set("home", { t: Date.now(), d }); show(d); })
+        .catch(() => { if (!saved) { const box = $("#homeRemote", page.el); if (box) box.innerHTML = ""; } });
+    }
   },
 };
 
@@ -560,7 +562,7 @@ PAGES.settings = {
         <button class="gi" data-act="clearRecent"><b>Svuota «Ascoltati di recente»</b></button>
         <button class="gi red" data-act="reset"><b>Cancella tutta la libreria</b></button>
       </div>
-      <div class="about">Drewzer per iPhone · 0.4.0<br>Libreria salvata solo su questo telefono.<br>Per installarla: Condividi → «Aggiungi alla schermata Home».</div>`;
+      <div class="about">Drewzer per iPhone · 0.4.1<br>Libreria salvata solo su questo telefono.<br>Per installarla: Condividi → «Aggiungi alla schermata Home».</div>`;
     page.actions = {
       accent: (el) => { s.accent = +el.dataset.i; save("settings"); applyAccent(); this.render(page); },
       end: () => sheet([["restart", "Ricomincia"], ["similar", "Brani simili"], ["stop", "Fermati"]].map(([k, l]) => ({ label: (s.endMode === k ? "✓  " : "") + l, fn: () => { player.setEnd(k); this.render(page); } })), { title: "Quando la coda finisce" }),
