@@ -87,6 +87,15 @@ export global Tv {
     in property <bool> ambient;
     in property <bool> help;
 
+    // finestra "nome" (nuova playlist / rinomina) con tastiera a schermo
+    in property <bool> dlg-open;
+    in property <string> dlg-title;
+    in property <string> dlg-text;
+    in property <string> dlg-placeholder;
+    in property <string> dlg-ok;
+    // 0..35 tasti, 36 Spazio, 37 Cancella, 38 conferma
+    in property <int> dlg-key;
+
     // Tasto premuto/rilasciato: testo del tasto, premuto?, ripetizione automatica?
     callback key(string, bool, bool) -> bool;
 }
@@ -148,8 +157,16 @@ component Card inherits Rectangle {
                 round: card.round;
                 src: card.cover;
                 has: card.has-cover;
-                tint: card.kind == "liked" ? Theme.accent-lo : card.tint;
-                blob: card.kind != "liked";
+                tint: card.kind == "liked" || card.kind == "new" ? Theme.accent-lo : card.tint;
+                blob: card.kind != "liked" && card.kind != "new";
+                if card.kind == "new": Image {
+                    source: @image-url("icons/plus.svg");
+                    colorize: Theme.accent;
+                    width: parent.width * 0.3;
+                    height: self.width;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                }
                 if card.kind == "liked" && !card.has-cover: Image {
                     source: @image-url("icons/heart-fill.svg");
                     colorize: Theme.accent;
@@ -892,6 +909,103 @@ component HelpColumn inherits VerticalLayout {
     }
 }
 
+component NameDialog inherits Rectangle {
+    property <[string]> keys: ["A","B","C","D","E","F","G","H","I","J","K","L","M","N","O","P","Q","R","S","T","U","V","W","X","Y","Z","1","2","3","4","5","6","7","8","9","0"];
+    background: #000000a8;
+    Rectangle {
+        width: 1080 * Tv.u;
+        height: 690 * Tv.u;
+        border-radius: 34 * Tv.u;
+        background: Theme.surface2;
+        border-width: 1px;
+        border-color: Theme.line;
+        drop-shadow-blur: 100 * Tv.u;
+        drop-shadow-color: #000c;
+        Text {
+            x: 60 * Tv.u;
+            y: 44 * Tv.u;
+            text: Tv.dlg-title;
+            font-size: 36 * Tv.u;
+            font-weight: 800;
+            color: Theme.text;
+        }
+        // campo di testo
+        Rectangle {
+            x: 60 * Tv.u;
+            y: 112 * Tv.u;
+            width: parent.width - 120 * Tv.u;
+            height: 84 * Tv.u;
+            border-radius: 20 * Tv.u;
+            background: Theme.bg;
+            border-width: 2px;
+            border-color: Theme.accent;
+            Text {
+                x: 28 * Tv.u;
+                width: parent.width - 56 * Tv.u;
+                text: Tv.dlg-text != "" ? Tv.dlg-text + "|" : Tv.dlg-placeholder;
+                font-size: 32 * Tv.u;
+                color: Tv.dlg-text != "" ? Theme.text : Theme.faint;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        // tastiera (10 colonne) come nella ricerca
+        Rectangle {
+            x: 60 * Tv.u;
+            y: 226 * Tv.u;
+            for k[i] in root.keys: Rectangle {
+                x: mod(i, 10) * 96 * Tv.u;
+                y: floor(i / 10) * 84 * Tv.u;
+                width: 84 * Tv.u;
+                height: 72 * Tv.u;
+                border-radius: 16 * Tv.u;
+                background: Tv.dlg-key == i ? Theme.text : Theme.surface3;
+                Text {
+                    text: k;
+                    font-size: 27 * Tv.u;
+                    font-weight: 600;
+                    color: Tv.dlg-key == i ? Theme.on-accent : Theme.text;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            for k[j] in [@tr("Space"), @tr("Delete")]: Rectangle {
+                x: (6 + j * 2) * 96 * Tv.u;
+                y: 3 * 84 * Tv.u;
+                width: 180 * Tv.u;
+                height: 72 * Tv.u;
+                border-radius: 16 * Tv.u;
+                background: Tv.dlg-key == 36 + j ? Theme.text : Theme.surface3;
+                Text {
+                    text: k;
+                    font-size: 22 * Tv.u;
+                    font-weight: 600;
+                    color: Tv.dlg-key == 36 + j ? Theme.on-accent : Theme.text;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            // conferma
+            Rectangle {
+                x: 0;
+                y: 4 * 84 * Tv.u + 8 * Tv.u;
+                width: 9 * 96 * Tv.u + 84 * Tv.u;
+                height: 76 * Tv.u;
+                border-radius: 38 * Tv.u;
+                background: Tv.dlg-key == 38 ? Theme.text : Theme.accent;
+                Text {
+                    text: Tv.dlg-ok;
+                    font-size: 26 * Tv.u;
+                    font-weight: 800;
+                    color: Theme.on-accent;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}
+
 component HelpOverlay inherits Rectangle {
     background: #060509f4;
     VerticalLayout {
@@ -1173,5 +1287,6 @@ export component TvWindow inherits Window {
         }
     }
 
+    if Tv.dlg-open: NameDialog { }
     if Tv.help: HelpOverlay { }
 }

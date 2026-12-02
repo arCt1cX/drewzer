@@ -52,6 +52,17 @@ fn big_thumb(t: &Track) -> String {
     yt::resize_google(&t.thumb, 544)
 }
 
+fn new_playlist_card() -> Item {
+    Item::Card(Card {
+        kind: CardKind::LocalPlaylist,
+        id: NEW_PLAYLIST_ID.into(),
+        title: tr("New playlist", "Nuova playlist").into(),
+        subtitle: tr("Create one with the remote", "Creala col telecomando").into(),
+        thumb: String::new(),
+        color: 0,
+    })
+}
+
 const SZ_CARD: u32 = 320;
 const SZ_ROW: u32 = 96;
 const SZ_BIG: u32 = 560;
@@ -103,7 +114,30 @@ enum MenuAction {
     Like(Track),
     Radio(Track),
     AddTo(Track, i64),
+    PickPlaylist(Track),
+    NewPlaylist(Option<Track>),
+    RenamePlaylist(i64),
+    AskDelete(i64),
+    DeletePlaylist(i64),
+    RemoveFrom(i64, String),
+    Cancel,
 }
+
+/// Finestra per scrivere un nome con la tastiera a schermo.
+#[derive(Clone)]
+enum DlgPurpose {
+    NewPlaylist(Option<Track>),
+    Rename(i64),
+}
+
+struct Dlg {
+    text: String,
+    key: i32,
+    purpose: DlgPurpose,
+}
+
+/// Card speciale "Nuova playlist" (id riservato).
+const NEW_PLAYLIST_ID: &str = "new";
 
 struct Pending {
     key: u64,
@@ -184,6 +218,7 @@ struct St {
     help: bool,
     menu: Option<(String, Vec<(String, MenuAction)>)>,
     menu_idx: i32,
+    dlg: Option<Dlg>,
 
     // copertine
     img_cache: HashMap<String, (Image, u32)>,
@@ -306,6 +341,7 @@ pub fn run(data: PathBuf) -> anyhow::Result<()> {
         help: false,
         menu: None,
         menu_idx: 0,
+        dlg: None,
         img_cache: HashMap::new(),
         img_pending: HashSet::new(),
         card_models: vec![],
@@ -436,6 +472,10 @@ impl TvCtl {
 
         // lettere/cifre: scrivi nella ricerca (tastiera fisica o del telecomando)
         if k.is_none() {
+            if pressed && self.st.borrow().dlg.is_some() && text.chars().count() == 1 && text.chars().all(|c| c.is_alphanumeric()) {
+                self.dlg_type(&text.to_lowercase());
+                return true;
+            }
             if pressed && self.st.borrow().screen == SCR_SEARCH && text.chars().count() == 1 && text.chars().all(|c| c.is_alphanumeric()) {
                 self.type_char(&text.to_lowercase());
                 return true;
@@ -545,6 +585,10 @@ impl TvCtl {
         if k == K::Help {
             self.st.borrow_mut().help = true;
             self.tv(|t| t.set_help(true));
+            return true;
+        }
+        if self.st.borrow().dlg.is_some() {
+            self.dlg_key(k);
             return true;
         }
         if self.st.borrow().menu.is_some() {
@@ -825,7 +869,7 @@ impl TvCtl {
             Item::Card(c) => {
                 let img = if c.thumb.is_empty() { None } else { self.image(&c.thumb, SZ_CARD) };
                 CardRow {
-                    kind: ss(c.kind.as_str()),
+                    kind: ss(if c.kind == CardKind::LocalPlaylist && c.id == NEW_PLAYLIST_ID { "new" } else { c.kind.as_str() }),
                     id: ss(&c.id),
                     title: ss(&c.title),
                     subtitle: ss(&c.subtitle),
@@ -895,6 +939,7 @@ impl TvCtl {
         for p in db.playlists().unwrap_or_default() {
             lib.push(Item::Card(Card { kind: CardKind::LocalPlaylist, id: p.id.to_string(), title: p.name, subtitle: tf!("Playlist · {} songs", "Playlist · {} brani", p.count), thumb: p.covers.first().cloned().unwrap_or_default(), color: 0 }));
         }
+        lib.push(new_playlist_card());
         rows.push(RowDef { title: tr("Your playlists", "Le tue playlist").into(), items: lib });
         let recent = db.recent(14).unwrap_or_default();
         if !recent.is_empty() {
@@ -915,6 +960,7 @@ impl TvCtl {
         for p in db.playlists().unwrap_or_default() {
             lib.push(Item::Card(Card { kind: CardKind::LocalPlaylist, id: p.id.to_string(), title: p.name, subtitle: tf!("Playlist · {} songs", "Playlist · {} brani", p.count), thumb: p.covers.first().cloned().unwrap_or_default(), color: 0 }));
         }
+        lib.push(new_playlist_card());
         rows.push(RowDef { title: tr("Playlists", "Playlist").into(), items: lib });
         let liked = db.liked_tracks().unwrap_or_default();
         if !liked.is_empty() {
@@ -1202,16 +1248,33 @@ impl TvCtl {
                 let liked = self.st.borrow().liked.contains(&t.id);
                 items.push((if liked { tr("Remove from Favorites", "Rimuovi dai Preferiti") } else { tr("Add to Favorites", "Aggiungi ai Preferiti") }.into(), MenuAction::Like(t.clone())));
                 items.push((tr("Song radio", "Radio dal brano").into(), MenuAction::Radio(t.clone())));
-                for p in self.svc.db.playlists().unwrap_or_default().into_iter().take(3) {
-                    items.push((tf!("Add to \"{}\"", "Aggiungi a \"{}\"", p.name), MenuAction::AddTo(t.clone(), p.id)));
+                items.push((tr("Add to playlist…", "Aggiungi a playlist…").into(), MenuAction::PickPlaylist(t.clone())));
+                // nel dettaglio di una tua playlist: togli il brano
+                let in_pl = self.st.borrow().detail.as_ref().filter(|d| d.kind == CardKind::LocalPlaylist && self.st.borrow().screen == SCR_DETAIL).and_then(|d| d.id.parse::<i64>().ok());
+                if let Some(pl) = in_pl {
+                    items.push((tr("Remove from this playlist", "Togli da questa playlist").into(), MenuAction::RemoveFrom(pl, t.id.clone())));
                 }
             }
             Item::Card(c) => {
+                if c.kind == CardKind::LocalPlaylist && c.id == NEW_PLAYLIST_ID {
+                    self.open_dlg(DlgPurpose::NewPlaylist(None));
+                    return;
+                }
                 title = c.title.clone();
                 items.push((tr("Open", "Apri").into(), MenuAction::Open(c.clone())));
                 items.push((tr("Play", "Riproduci").into(), MenuAction::Play(it.clone(), vec![])));
+                if c.kind == CardKind::LocalPlaylist {
+                    if let Ok(id) = c.id.parse::<i64>() {
+                        items.push((tr("Rename", "Rinomina").into(), MenuAction::RenamePlaylist(id)));
+                        items.push((tr("Delete playlist", "Elimina playlist").into(), MenuAction::AskDelete(id)));
+                    }
+                }
             }
         }
+        self.show_menu(title, items);
+    }
+
+    fn show_menu(self: &Rc<Self>, title: String, items: Vec<(String, MenuAction)>) {
         {
             let mut st = self.st.borrow_mut();
             st.menu = Some((title.clone(), items.clone()));
@@ -1289,7 +1352,51 @@ impl TvCtl {
                     Ok(true) => self.toast(tf!("Added to {name}", "Aggiunto a {name}")),
                     _ => self.toast(tf!("Already in {name}", "Già presente in {name}")),
                 }
+                self.refresh_lists();
             }
+            MenuAction::PickPlaylist(t) => {
+                let mut items = vec![(tr("+  New playlist", "+  Nuova playlist").to_string(), MenuAction::NewPlaylist(Some(t.clone())))];
+                for p in self.svc.db.playlists().unwrap_or_default() {
+                    items.push((p.name.clone(), MenuAction::AddTo(t.clone(), p.id)));
+                }
+                self.show_menu(tr("Add to playlist", "Aggiungi a playlist").into(), items);
+            }
+            MenuAction::NewPlaylist(t) => self.open_dlg(DlgPurpose::NewPlaylist(t)),
+            MenuAction::RenamePlaylist(id) => self.open_dlg(DlgPurpose::Rename(id)),
+            MenuAction::AskDelete(id) => {
+                let name = self.svc.db.playlist_name(id).unwrap_or_default();
+                let items = vec![
+                    (tr("Cancel", "Annulla").to_string(), MenuAction::Cancel),
+                    (tr("Delete", "Elimina").to_string(), MenuAction::DeletePlaylist(id)),
+                ];
+                self.show_menu(tf!("Delete \"{name}\"?", "Eliminare \"{name}\"?"), items);
+            }
+            MenuAction::DeletePlaylist(id) => {
+                if self.svc.db.delete_playlist(id).is_ok() {
+                    self.toast(tr("Playlist deleted", "Playlist eliminata"));
+                    let open = self.st.borrow().detail.as_ref().is_some_and(|d| d.kind == CardKind::LocalPlaylist && d.id == id.to_string());
+                    if open && self.st.borrow().screen == SCR_DETAIL {
+                        let prev = self.st.borrow().prev_screen;
+                        self.go_screen(if prev == SCR_DETAIL || prev == SCR_PLAYER { SCR_HOME } else { prev });
+                    } else {
+                        self.refresh_lists();
+                    }
+                }
+            }
+            MenuAction::RemoveFrom(pl, track_id) => {
+                if self.svc.db.remove_from_playlist(pl, &track_id).is_ok() {
+                    self.toast(tr("Removed from the playlist", "Tolto dalla playlist"));
+                    let mut st = self.st.borrow_mut();
+                    if let Some(d) = st.detail.as_mut() {
+                        d.tracks.retain(|t| t.id != track_id);
+                        let n = d.tracks.len() as i32;
+                        st.d_focus = st.d_focus.min(n - 1).max(-1);
+                    }
+                    drop(st);
+                    self.render_detail();
+                }
+            }
+            MenuAction::Cancel => {}
         }
     }
 
@@ -1298,6 +1405,10 @@ impl TvCtl {
     // -----------------------------------------------------------------------
 
     fn open_card(self: &Rc<Self>, c: Card) {
+        if c.kind == CardKind::LocalPlaylist && c.id == NEW_PLAYLIST_ID {
+            self.open_dlg(DlgPurpose::NewPlaylist(None));
+            return;
+        }
         if c.kind == CardKind::Genre {
             self.open_genre(c);
             return;
@@ -1554,6 +1665,198 @@ impl TvCtl {
         self.toast(tf!("Saved \"{}\" ({n} songs)", "Salvata \"{}\" ({n} brani)", d.title));
     }
 
+    // -----------------------------------------------------------------------
+    // Playlist: nuova / rinomina (tastiera a schermo)
+    // -----------------------------------------------------------------------
+
+    fn refresh_lists(self: &Rc<Self>) {
+        let scr = self.st.borrow().screen;
+        match scr {
+            SCR_HOME => self.load_home(),
+            SCR_ROWS => self.load_library(),
+            _ => {
+                // la Home si ricarica comunque quando ci si torna
+                self.st.borrow_mut().home_rows.clear();
+            }
+        }
+    }
+
+    fn open_dlg(self: &Rc<Self>, purpose: DlgPurpose) {
+        let text = match &purpose {
+            DlgPurpose::NewPlaylist(_) => String::new(),
+            DlgPurpose::Rename(id) => self.svc.db.playlist_name(*id).unwrap_or_default(),
+        };
+        self.st.borrow_mut().dlg = Some(Dlg { text, key: 0, purpose });
+        self.render_dlg();
+    }
+
+    fn render_dlg(&self) {
+        let st = self.st.borrow();
+        let Some(d) = st.dlg.as_ref() else {
+            drop(st);
+            self.tv(|t| t.set_dlg_open(false));
+            return;
+        };
+        let (title, ok, ph) = match &d.purpose {
+            DlgPurpose::NewPlaylist(_) => (tr("New playlist", "Nuova playlist"), tr("Create", "Crea"), self.default_playlist_name()),
+            DlgPurpose::Rename(_) => (tr("Rename playlist", "Rinomina playlist"), tr("Save", "Salva"), String::new()),
+        };
+        let (text, key) = (d.text.clone(), d.key);
+        drop(st);
+        self.tv(|t| {
+            t.set_dlg_title(ss(title));
+            t.set_dlg_ok(ss(ok));
+            t.set_dlg_placeholder(ss(ph));
+            t.set_dlg_text(ss(text));
+            t.set_dlg_key(key);
+            t.set_dlg_open(true);
+        });
+    }
+
+    fn default_playlist_name(&self) -> String {
+        let names: HashSet<String> = self.svc.db.playlists().unwrap_or_default().into_iter().map(|p| p.name).collect();
+        let base = tr("My playlist", "La mia playlist");
+        (1..).map(|n| if n == 1 { base.to_string() } else { format!("{base} {n}") }).find(|n| !names.contains(n)).unwrap_or_default()
+    }
+
+    fn dlg_type(self: &Rc<Self>, c: &str) {
+        if let Some(d) = self.st.borrow_mut().dlg.as_mut() {
+            if d.text.chars().count() < 40 {
+                // iniziale maiuscola, come si scrive un titolo
+                if d.text.is_empty() || d.text.ends_with(' ') && d.text.trim().is_empty() {
+                    d.text.push_str(&c.to_uppercase());
+                } else {
+                    d.text.push_str(c);
+                }
+            }
+        }
+        self.render_dlg();
+    }
+
+    fn dlg_key(self: &Rc<Self>, k: K) {
+        let Some(mut ki) = self.st.borrow().dlg.as_ref().map(|d| d.key) else { return };
+        // 0..=35 lettere e cifre (10 colonne), 36 Spazio, 37 Cancella, 38 Conferma
+        match k {
+            K::Left => {
+                ki = match ki {
+                    36 => 35,
+                    37 => 36,
+                    38 => 38,
+                    x if x % 10 == 0 => x,
+                    x => x - 1,
+                }
+            }
+            K::Right => {
+                ki = match ki {
+                    35 => 36,
+                    36 | 37 => 37,
+                    38 => 38,
+                    x if x % 10 == 9 => x,
+                    x => x + 1,
+                }
+            }
+            K::Up => {
+                ki = match ki {
+                    36 => 26,
+                    37 => 28,
+                    38 => 36,
+                    x if x >= 10 => x - 10,
+                    x => x,
+                }
+            }
+            K::Down => {
+                ki = match ki {
+                    x if x < 20 => x + 10,
+                    x if x < 30 => match x % 10 {
+                        c if c < 6 => x + 10,
+                        6 | 7 => 36,
+                        _ => 37,
+                    },
+                    _ => 38,
+                }
+            }
+            K::Ok => {
+                match ki {
+                    36 => self.dlg_type(" "),
+                    37 => {
+                        if let Some(d) = self.st.borrow_mut().dlg.as_mut() {
+                            d.text.pop();
+                        }
+                        self.render_dlg();
+                    }
+                    38 => self.dlg_confirm(),
+                    x => {
+                        let c: String = Self::KEYS.chars().nth(x as usize).map(|c| c.to_string()).unwrap_or_default();
+                        self.dlg_type(&c);
+                    }
+                }
+                return;
+            }
+            K::Long => {
+                // OK tenuto su Cancella: svuota tutto
+                if ki == 37 {
+                    if let Some(d) = self.st.borrow_mut().dlg.as_mut() {
+                        d.text.clear();
+                    }
+                    self.render_dlg();
+                }
+                return;
+            }
+            K::Back => {
+                self.st.borrow_mut().dlg = None;
+                self.render_dlg();
+                return;
+            }
+            _ => return,
+        }
+        if let Some(d) = self.st.borrow_mut().dlg.as_mut() {
+            d.key = ki;
+        }
+        self.tv(|t| t.set_dlg_key(ki));
+    }
+
+    fn dlg_confirm(self: &Rc<Self>) {
+        let Some(d) = self.st.borrow_mut().dlg.take() else { return };
+        self.render_dlg();
+        let mut name = d.text.trim().to_string();
+        match d.purpose {
+            DlgPurpose::NewPlaylist(track) => {
+                if name.is_empty() {
+                    name = self.default_playlist_name();
+                }
+                let Ok(id) = self.svc.db.create_playlist(&name) else { return };
+                if let Some(t) = track {
+                    let _ = self.svc.db.add_to_playlist(id, &t);
+                    self.toast(tf!("Created \"{name}\" with this song", "Creata \"{name}\" con questo brano"));
+                } else {
+                    self.toast(tf!("Created \"{name}\"", "Creata \"{name}\""));
+                }
+            }
+            DlgPurpose::Rename(id) => {
+                if name.is_empty() {
+                    return;
+                }
+                if self.svc.db.rename_playlist(id, &name).is_ok() {
+                    let open = {
+                        let mut st = self.st.borrow_mut();
+                        match st.detail.as_mut().filter(|d| d.kind == CardKind::LocalPlaylist && d.id == id.to_string()) {
+                            Some(d) => {
+                                d.title = name.clone();
+                                true
+                            }
+                            None => false,
+                        }
+                    };
+                    if open {
+                        self.render_detail();
+                    }
+                    self.toast(tf!("Renamed to \"{name}\"", "Rinominata in \"{name}\""));
+                }
+            }
+        }
+        self.refresh_lists();
+    }
+
     fn open_genre(self: &Rc<Self>, c: Card) {
         {
             let mut st = self.st.borrow_mut();
@@ -1581,6 +1884,10 @@ impl TvCtl {
     }
 
     fn play_card(self: &Rc<Self>, c: Card) {
+        if c.kind == CardKind::LocalPlaylist && c.id == NEW_PLAYLIST_ID {
+            self.open_dlg(DlgPurpose::NewPlaylist(None));
+            return;
+        }
         let local: Option<Vec<Track>> = match c.kind {
             CardKind::Liked => Some(self.svc.db.liked_tracks().unwrap_or_default()),
             CardKind::LocalPlaylist => Some(self.svc.db.playlist_tracks(c.id.parse().unwrap_or(0)).unwrap_or_default()),

@@ -382,4 +382,3 @@ msgstr "Tasti multimediali"
 
 msgid "Play/pause, next and previous work everywhere"
 msgstr "Play/pausa, avanti e indietro funzionano ovunque"
-

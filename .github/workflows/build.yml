@@ -83,14 +83,12 @@ jobs:
             export CARGO_APK_RELEASE_KEYSTORE_PASSWORD="android"
           fi
           cargo apk build --lib --release
+          # impacchetta con il nostro manifest (banner TV, ecc.)
+          mkdir -p out
+          bash android/package.sh release out/DrewzerTV.apk "$CARGO_APK_RELEASE_KEYSTORE" "$CARGO_APK_RELEASE_KEYSTORE_PASSWORD" aarch64-linux-android armv7-linux-androideabi
         env:
           KS_B64: ${{ secrets.DREWZER_TV_KEYSTORE }}
           KS_PASS: ${{ secrets.DREWZER_TV_KEYSTORE_PASSWORD }}
-      - name: Package
-        run: |
-          mkdir -p out
-          find target -name "*.apk" -path "*release*" -exec ls -la {} \;
-          cp "$(find target -name 'Drewzer.apk' -path '*release*' | head -n1)" out/DrewzerTV.apk
       - uses: actions/upload-artifact@v4
         with:
           name: DrewzerTV-android
