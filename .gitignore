@@ -1,3 +1,5 @@
 /target
 DrewzerData/
 *.log
+.wrangler/
+node_modules/

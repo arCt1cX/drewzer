@@ -1,0 +1,84 @@
+﻿<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Drewzer">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0A090D">
+<meta name="format-detection" content="telephone=no">
+<!-- le immagini di Google rifiutano (429) le richieste che arrivano da altri siti col referrer -->
+<meta name="referrer" content="no-referrer">
+<title>Drewzer</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<div id="app">
+  <!-- barra in alto: menu / indietro, titolo che compare scorrendo, cerca -->
+  <header id="nav">
+    <button class="nb" id="navLeft" aria-label="Menu"></button>
+    <div id="navTitle"></div>
+    <button class="nb" id="navRight" aria-label="Cerca"></button>
+  </header>
+  <div id="pages"></div>
+</div>
+
+<!-- menu laterale -->
+<div id="scrim"></div>
+<aside id="drawer">
+  <div class="dHead"><img src="/icon.svg" alt=""><div><b>Drewzer</b><span>YouTube Music, senza pubblicità</span></div></div>
+  <nav id="dItems"></nav>
+  <div class="dNow" id="dNow"></div>
+</aside>
+
+<!-- mini player -->
+<div id="mini">
+  <img id="miniImg" alt="">
+  <div class="tx"><div class="t1" id="miniT"></div><div class="t2" id="miniA"></div></div>
+  <button class="ib" id="miniPlay" aria-label="Play"></button>
+  <button class="ib" id="miniNext" aria-label="Successivo"></button>
+  <div class="mp"><i id="miniBar"></i></div>
+</div>
+
+<!-- player a schermo intero -->
+<section id="player">
+  <div class="pBg" id="pBg"></div>
+  <div class="grab" id="grab"><i></i></div>
+  <div class="pTop">
+    <button class="ib" id="pDown" aria-label="Chiudi"></button>
+    <div class="seg" id="pSeg"><button data-p="song" class="on">Brano</button><button data-p="lyrics">Testo</button><button data-p="queue">Coda</button></div>
+    <button class="ib" id="pMore" aria-label="Altro"></button>
+  </div>
+  <div class="pBody">
+    <div class="pane on" id="paneSong"><div class="coverWrap"><img id="pCover" alt=""></div></div>
+    <div class="pane" id="paneLyrics"><div id="lyr"></div></div>
+    <div class="pane" id="paneQueue"><div id="qList"></div></div>
+  </div>
+  <div class="pMeta">
+    <div class="tx"><div class="t1" id="pTitle"></div><button class="t2" id="pArtist"></button></div>
+    <button class="ib heart" id="pLike" aria-label="Preferito"></button>
+  </div>
+  <div class="pSeek"><div id="seek"><i id="seekFill"></i><b id="seekKnob"></b></div><div class="times"><span id="tPos">0:00</span><span id="tDur">0:00</span></div></div>
+  <div class="pCtr">
+    <button class="ib tg" id="bShuf" aria-label="Casuale"></button>
+    <button class="ib" id="bPrev" aria-label="Precedente"></button>
+    <button class="ib big" id="bPlay" aria-label="Play"></button>
+    <button class="ib" id="bNext" aria-label="Successivo"></button>
+    <button class="ib tg" id="bRep" aria-label="Ripeti"></button>
+  </div>
+  <div class="pEnd"><span>Quando la coda finisce</span><div class="chips" id="endChips"><button data-m="restart">Ricomincia</button><button data-m="similar">Brani simili</button><button data-m="stop">Fermati</button></div></div>
+</section>
+
+<!-- fogli (menu azioni, nome playlist, scelta playlist) -->
+<div id="sheetScrim"></div>
+<div id="sheet"></div>
+<div id="toast"></div>
+<audio id="au" preload="auto" playsinline></audio>
+<script src="/app.js"></script>
+</body>
+</html>

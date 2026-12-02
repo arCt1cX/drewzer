@@ -4,6 +4,8 @@ on:
   push:
     branches: [main, tv]
     tags: ["v*"]
+    # la PWA (pwa/) la pubblica Cloudflare: non serve ricompilare PC e TV
+    paths-ignore: ["pwa/**", "**.md", "docs/**"]
   workflow_dispatch:
 
 concurrency:
