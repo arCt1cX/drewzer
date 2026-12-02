@@ -23,6 +23,9 @@
 
 Requirements: Windows 10 or 11 (64-bit).
 
+**Google TV / Android TV:** there is also a TV version made for the remote, with the same engine.
+Download **`DrewzerTV.apk`** from the releases and see [docs/TV.md](docs/TV.md) for how to install it.
+
 Drewzer is portable: if the folder that contains `Drewzer.exe` is writable, your library
 (favorites, playlists, settings, cache) is stored next to it in `DrewzerData/`.
 Otherwise it goes to `%LOCALAPPDATA%\Drewzer`.
