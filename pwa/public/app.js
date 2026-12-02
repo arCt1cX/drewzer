@@ -653,7 +653,12 @@ async function resolve(id) {
   const c = urlCache.get(id);
   if (c && Date.now() - c.t < 3 * 3600e3) return c.url;
   const j = await (await fetch("/api/player?v=" + id)).json();
-  if (!j.url) throw new Error(j.reason || j.status || "non disponibile");
+  if (!j.url) {
+    const err = new Error(j.reason || j.status || "non disponibile");
+    // YouTube a volte blocca i server di Cloudflare ("conferma di non essere un bot"): non è colpa del brano
+    err.blocked = j.status === "LOGIN_REQUIRED";
+    throw err;
+  }
   urlCache.set(id, { url: j.url, t: Date.now() });
   return j.url;
 }
@@ -692,7 +697,16 @@ const player = {
         this.load(url, "direct", gen);
       }
     } catch (e) {
-      if (gen === this.gen) this.fallback(gen);
+      if (gen !== this.gen) return;
+      if (e.blocked) {
+        // inutile saltare: falliscono tutti i brani finché il blocco non passa
+        au.pause();
+        this.retryOnPlay = true;
+        this.ui();
+        toast("YouTube sta bloccando il server: riprova tra poco con ▶");
+        return;
+      }
+      this.fallback(gen);
     }
     this.maybeRadio(false);
     this.prefetch();
