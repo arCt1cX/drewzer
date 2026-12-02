@@ -1,7 +1,7 @@
 // Service worker: l'app si apre anche senza rete (guscio in cache), le copertine dei brani
 // scaricati vengono dalla cache. I brani scaricati stanno in "drewzer-offline" e NON vanno mai
 // cancellati qui: agli aggiornamenti si eliminano solo le vecchie versioni del guscio (drewzer-vN).
-const CACHE = "drewzer-v9";
+const CACHE = "drewzer-v10";
 const SHELL = ["/", "/app.css", "/app.js", "/icon.svg", "/icon-180.png", "/manifest.webmanifest"];
 
 self.addEventListener("install", (e) => {

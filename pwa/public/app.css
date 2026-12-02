@@ -275,3 +275,7 @@ svg { display: block; }
 .prompt .row2 button.pri { background: var(--a); color: var(--on); }
 #toast { position: fixed; z-index: 70; left: 50%; top: calc(var(--st) + 10px); transform: translate(-50%, calc(-100% - var(--st) - 30px)); opacity: 0; padding: 11px 18px; border-radius: 999px; background: rgba(242, 238, 248, .96); color: var(--on); font-size: 15px; font-weight: 600; box-shadow: 0 10px 30px rgba(0, 0, 0, .35); transition: transform .35s var(--ease), opacity .2s; white-space: nowrap; max-width: 90vw; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
 #toast.on { transform: translate(-50%, 0); opacity: 1; }
+.logr { align-items: flex-start; font-size: 15px; }
+.logr .lg { color: var(--m); font-size: 13px; margin-top: 2px; word-break: break-word; }
+.logr.ok b { color: var(--a); }
+.logr span { font-size: 12px; white-space: nowrap; }

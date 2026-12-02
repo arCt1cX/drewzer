@@ -85,6 +85,37 @@ async function api(path, ttl = 300e3) {
   return v;
 }
 
+// Ingressi: indirizzi da cui il telefono raggiunge il Worker. "" = questo stesso sito.
+// Per avere strade davvero diverse aggiungi altri indirizzi dello STESSO Worker, ad esempio
+// "https://musica.tuodominio.it" (un dominio tuo collegato al Worker): un nome diverso = una connessione nuova.
+// Il Worker risponde già con CORS aperto, quindi funzionano anche da un altro dominio.
+const INGRESSI = [""];
+let ingresso = 0;
+const base = () => INGRESSI[ingresso % INGRESSI.length];
+const nomeIngresso = (b) => b || "questo sito";
+// tentativo successivo: ingresso dopo, invece di ribattere sullo stesso
+function cambiaIngresso() { ingresso = (ingresso + 1) % INGRESSI.length; return base(); }
+const rnd = () => Math.random().toString(36).slice(2, 10);
+
+// Su blocco (403, 429, "non sei un bot"): al massimo 5 tentativi, attese crescenti con un po' di caso
+// (circa 4, 8, 16, 32 s, ±30%), così i tentativi non arrivano a YouTube a ritmo fisso.
+const MAX_TENTATIVI = 5;
+const attesa = (n) => Math.round(4000 * 2 ** n * (0.7 + Math.random() * 0.6));
+
+// Registro di cosa ha provato l'app (Impostazioni → Registro di rete), ultimi 80 eventi.
+const netLog = {
+  m: DB.get("netlog", []),
+  add(e) {
+    e.t = Date.now();
+    this.m.unshift(e);
+    if (this.m.length > 80) this.m.length = 80;
+    DB.set("netlog", this.m);
+    console.info("[drewzer rete]", e);
+    for (const p of nav.stack) if (p.name === "netlog") p.refresh();
+  },
+  clear() { this.m = []; DB.set("netlog", this.m); },
+};
+
 // ------------------------------------------------------------------ avvisi
 let toastT;
 function toast(m) {
@@ -559,15 +590,17 @@ PAGES.settings = {
       <div class="gl">Dati</div>
       <div class="group">
         <button class="gi" data-act="downloads"><b>Brani scaricati</b><span>${Object.keys(dl.index).length} · ${fmtSize(dl.totalSize())} ›</span></button>
+        <button class="gi" data-act="netlog"><b>Registro di rete</b><span>${netLog.m.length} ›</span></button>
         <button class="gi" data-act="clearRecent"><b>Svuota «Ascoltati di recente»</b></button>
         <button class="gi red" data-act="reset"><b>Cancella tutta la libreria</b></button>
       </div>
-      <div class="about">Drewzer per iPhone · 0.4.1<br>Libreria salvata solo su questo telefono.<br>Per installarla: Condividi → «Aggiungi alla schermata Home».</div>`;
+      <div class="about">Drewzer per iPhone · 0.4.2<br>Libreria salvata solo su questo telefono.<br>Per installarla: Condividi → «Aggiungi alla schermata Home».</div>`;
     page.actions = {
       accent: (el) => { s.accent = +el.dataset.i; save("settings"); applyAccent(); this.render(page); },
       end: () => sheet([["restart", "Ricomincia"], ["similar", "Brani simili"], ["stop", "Fermati"]].map(([k, l]) => ({ label: (s.endMode === k ? "✓  " : "") + l, fn: () => { player.setEnd(k); this.render(page); } })), { title: "Quando la coda finisce" }),
       proxy: () => { s.proxy = !s.proxy; save("settings"); this.render(page); },
       downloads: () => nav.push("downloads"),
+      netlog: () => nav.push("netlog"),
       clearRecent: () => { lib.recent = []; lib.plays = {}; save("recent"); save("plays"); toast("Cronologia svuotata"); },
       reset: () => sheet([{ label: "Cancella tutto", red: true, icon: "trash", fn: () => { for (const k of ["likes", "playlists", "recent", "plays", "searches"]) { lib[k] = Array.isArray(lib[k]) ? [] : {}; save(k); } toast("Libreria cancellata"); } }], { title: "Cancellare preferiti, playlist e cronologia?" }),
     };
@@ -697,7 +730,7 @@ const dl = {
       catch (e) {
         ko++;
         // YouTube blocca il server: inutile continuare adesso
-        if (/LOGIN_REQUIRED|bot/i.test(String(e.message))) { toast("YouTube sta bloccando il server: riprova a scaricare più tardi"); this.queue = []; break; }
+        if (e.blocked || /LOGIN_REQUIRED|bot/i.test(String(e.message))) { toast("YouTube sta bloccando il server: riprova a scaricare più tardi"); this.queue = []; break; }
       }
       this.queue.shift();
       delete this.progress[t.id];
@@ -712,7 +745,11 @@ const dl = {
     let pos = 0, total = 0;
     do {
       const r = await fetch(`/api/stream?v=${t.id}`, { headers: { Range: `bytes=${pos}-${pos + CH - 1}` } });
-      if (r.status !== 206 && r.status !== 200) { let m = "HTTP " + r.status; try { m = (await r.json()).error || m; } catch {} throw new Error(m); }
+      if (r.status !== 206 && r.status !== 200) {
+        let m = "HTTP " + r.status, blocked = r.status === 403 || r.status === 429;
+        try { const j = await r.json(); m = j.error || m; blocked = blocked || !!j.blocked; } catch {}
+        throw Object.assign(new Error(m), { blocked });
+      }
       const b = await r.arrayBuffer();
       if (!b.byteLength) throw new Error("vuoto");
       parts.push(b);
@@ -763,6 +800,20 @@ const dl = {
   },
 };
 
+PAGES.netlog = {
+  title: () => "Registro di rete",
+  render(page) {
+    const t2 = (t) => new Date(t).toLocaleString("it-IT", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    page.el.innerHTML = `<div class="lt">Registro di rete</div><div class="lsub">Cosa ha provato l'app quando YouTube bloccava o l'audio non partiva.</div>` +
+      (netLog.m.length
+        ? `<div class="group">${netLog.m.map((e) => `<div class="gi logr${e.ok ? " ok" : ""}"><div><b>${esc(e.title || e.id)}${e.n ? ` · tentativo ${e.n}/${MAX_TENTATIVI}` : ""}</b>
+            <div class="lg">${esc(e.step)} · ${esc(e.via)}${e.colo ? " · " + esc(e.colo) : ""}</div><div class="lg">${esc(e.esito)}</div></div><span>${t2(e.t)}</span></div>`).join("")}</div>
+          <div class="group" style="margin-top:16px"><button class="gi red" data-act="clear"><b>Svuota registro</b></button></div>`
+        : emptyBox("clock", "Nessun problema registrato", "Qui compariranno i tentativi quando YouTube blocca."));
+    page.actions = { clear: () => { netLog.clear(); page.refresh(); } };
+  },
+};
+
 PAGES.downloads = {
   title: () => "Scaricati",
   render(page) {
@@ -794,20 +845,33 @@ const urlCache = {
   delete(id) { delete this.m[id]; DB.set("urls", this.m); },
   clear() { this.m = {}; DB.set("urls", this.m); },
 };
-async function resolve(id) {
-  const c = urlCache.get(id);
-  if (c) return c;
-  const j = await (await fetch("/api/player?v=" + id)).json();
+// fresh: tentativo dopo un errore → niente link salvato, ingresso successivo, URL unico, niente cache,
+// e il Worker chiede a YouTube un link nuovo invece di ridare quello di prima.
+async function resolve(id, fresh = false, log = null) {
+  if (!fresh) { const c = urlCache.get(id); if (c) return c; }
+  else urlCache.delete(id);
+  const b = fresh ? cambiaIngresso() : base();
+  const r = await fetch(`${b}/api/player?v=${id}` + (fresh ? `&fresh=1&r=${rnd()}` : ""), { cache: "no-store" });
+  const j = await r.json().catch(() => ({}));
   if (!j.url) {
-    const err = new Error(j.reason || j.status || "non disponibile");
-    // YouTube a volte blocca i server di Cloudflare ("conferma di non essere un bot"): non è colpa del brano
-    err.blocked = j.status === "LOGIN_REQUIRED";
+    const err = new Error(j.reason || j.status || "HTTP " + r.status);
+    // YouTube a volte blocca i server di Cloudflare (403, 429, "conferma di non essere un bot"): non è colpa del brano
+    err.blocked = !!j.blocked || j.status === "LOGIN_REQUIRED" || r.status === 403 || r.status === 429;
+    err.status = j.status || "HTTP " + r.status;
+    err.colo = j.colo || "";
+    err.ingresso = b;
     throw err;
   }
+  if (log) netLog.add({ ...log, step: fresh ? "link nuovo" : "link", via: nomeIngresso(b), colo: j.colo || "", ok: true, esito: "ok" });
   const exp = Number(new URL(j.url).searchParams.get("expire") || 0) || Date.now() / 1000 + 3 * 3600;
   const e = { url: j.url, dur: j.duration || 0, exp };
   urlCache.set(id, e);
   return e;
+}
+
+// Audio passato dal Worker; fresh: tentativo dopo un errore (ingresso dopo, link nuovo, URL unico).
+function streamUrl(id, fresh) {
+  return fresh ? `${cambiaIngresso()}/api/stream?v=${id}&fresh=1&r=${rnd()}` : `${base()}/api/stream?v=${id}`;
 }
 
 const player = {
@@ -856,10 +920,16 @@ const player = {
       else { au.pause(); this.ui(); toast("Sei offline: puoi ascoltare solo i brani scaricati"); this.retryOnPlay = true; }
       return;
     }
+    // tentativi contati per brano; dal secondo in poi si cambia strada (vedi resolve)
+    if (this.blockedFor !== t.id) { this.blockedFor = t.id; this.blockedTries = 0; }
+    const n = this.blockedTries || 0;
+    const fresh = n > 0 || this.forceFresh;
+    this.forceFresh = false;
+    const log = n > 0 ? { id: t.id, title: t.title, n: n + 1 } : null;
     try {
-      if (lib.settings.proxy) this.load("/api/stream?v=" + t.id, "proxy", gen);
+      if (lib.settings.proxy) this.load(streamUrl(t.id, fresh), "proxy", gen);
       else {
-        const r = await resolve(t.id);
+        const r = await resolve(t.id, fresh, log);
         if (gen !== this.gen) return;
         if (r.dur) { this.knownDur = r.dur; t.duration = Math.round(r.dur); }
         this.load(r.url, "direct", gen);
@@ -868,21 +938,23 @@ const player = {
       if (gen !== this.gen) return;
       if (e.blocked) {
         // inutile saltare: falliscono tutti i brani finché il blocco non passa.
-        // Riprova da solo lo stesso brano, aspettando sempre un po' di più (circa 2 minuti in tutto).
-        const waits = [10, 20, 30, 45, 60, 60];
-        const n = this.blockedTries || 0;
+        // Riprova da solo lo stesso brano cambiando strada, con attese crescenti e un tetto.
         au.pause();
         this.ui();
-        if (n < waits.length) {
+        clearTimeout(this.blockedTimer);
+        const entry = { id: t.id, title: t.title, n: n + 1, step: fresh ? "link nuovo" : "link", via: nomeIngresso(e.ingresso), colo: e.colo, esito: e.status };
+        if (n + 1 < MAX_TENTATIVI) {
+          const w = attesa(n);
           this.blockedTries = n + 1;
-          toast(`YouTube non risponde, riprovo tra ${waits[n]} s…`);
+          netLog.add({ ...entry, esito: `${e.status} → riprovo tra ${(w / 1000).toFixed(1)} s` });
+          toast(`YouTube blocca: provo un'altra strada tra ${Math.round(w / 1000)} s (${n + 2}/${MAX_TENTATIVI})`);
           this.retryOnPlay = true;
-          clearTimeout(this.blockedTimer);
-          this.blockedTimer = setTimeout(() => { if (gen === this.gen) { urlCache.delete(t.id); this.start(); } }, waits[n] * 1000);
+          this.blockedTimer = setTimeout(() => { if (gen === this.gen) this.start(); }, w);
         } else {
           this.blockedTries = 0;
           this.retryOnPlay = true;
-          toast("YouTube non risponde ancora: tocca ▶ per riprovare");
+          netLog.add({ ...entry, esito: `${e.status} → mi fermo dopo ${MAX_TENTATIVI} tentativi` });
+          toast(`YouTube blocca ancora dopo ${MAX_TENTATIVI} tentativi: tocca ▶ per riprovare`);
         }
         return;
       }
@@ -910,11 +982,15 @@ const player = {
       this.start();
       return;
     }
-    if (this.via !== "proxy") {
+    // audio rifiutato (spesso 403 di googlevideo): link nuovo chiesto dal Worker, da un altro ingresso, URL unico
+    if (this.via !== "proxy2") {
       urlCache.delete(t.id);
-      this.load("/api/stream?v=" + t.id, "proxy", gen);
+      const u = streamUrl(t.id, true);
+      netLog.add({ id: t.id, title: t.title, step: this.via === "direct" ? "audio diretto fallito → via Cloudflare con link nuovo" : "audio via Cloudflare fallito → link nuovo", via: nomeIngresso(base()), esito: "in prova" });
+      this.load(u, "proxy2", gen);
       return;
     }
+    netLog.add({ id: t.id, title: t.title, step: "audio via Cloudflare con link nuovo", via: nomeIngresso(base()), esito: "fallito anche così" });
     // troppi errori di fila: è la rete, non i brani. Fermati invece di saltare all'infinito.
     this.fails = (this.fails || 0) + 1;
     if (this.fails >= 3) {
@@ -965,7 +1041,7 @@ const player = {
   },
   toggle() {
     if (!this.cur()) return;
-    if (au.paused && this.retryOnPlay) { this.retryOnPlay = false; clearTimeout(this.blockedTimer); urlCache.clear(); this.start(); return; }
+    if (au.paused && this.retryOnPlay) { this.retryOnPlay = false; clearTimeout(this.blockedTimer); urlCache.clear(); this.forceFresh = true; this.start(); return; }
     au.paused ? au.play() : au.pause();
   },
   setEnd(m) { lib.settings.endMode = m; save("settings"); this.ui(); toast({ restart: "A fine coda: ricomincia", similar: "A fine coda: brani simili", stop: "A fine coda: fermati" }[m]); if (m === "similar") this.maybeRadio(false); },
@@ -1111,7 +1187,9 @@ au.addEventListener("error", () => {
   if (!player.cur() || !player.src || au.src !== player.src) return;
   player.fallback(player.srcGen);
 });
-au.addEventListener("playing", () => { player.fails = 0; player.blockedTries = 0; player.retryOnPlay = false; clearTimeout(player.blockedTimer); player.media(); });
+au.addEventListener("playing", () => {
+  if (player.via === "proxy2" && player.loggedOk !== player.src) { player.loggedOk = player.src; const t = player.cur(); netLog.add({ id: t?.id, title: t?.title, step: "audio via Cloudflare con link nuovo", via: nomeIngresso(base()), ok: true, esito: "ok, riparte" }); }
+  player.fails = 0; player.blockedTries = 0; player.retryOnPlay = false; clearTimeout(player.blockedTimer); player.media(); });
 au.addEventListener("loadedmetadata", () => player.ui());
 let seeking = false;
 au.addEventListener("timeupdate", () => {

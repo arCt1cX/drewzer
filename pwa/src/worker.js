@@ -45,9 +45,12 @@ function walk(o, fn) {
   else for (const k in o) walk(o[k], fn);
 }
 
+// Tutte le richieste a YouTube saltano la cache di Cloudflare (cache: "no-store"): una risposta
+// di blocco non deve mai essere riservita. Nota: cf.cacheTtl = 0 farebbe il contrario (forza la cache).
 async function remix(endpoint, body) {
   const r = await fetch(`https://music.youtube.com/youtubei/v1/${endpoint}?prettyPrint=false`, {
     method: "POST",
+    cache: "no-store",
     headers: { "content-type": "application/json", Origin: "https://music.youtube.com", Referer: "https://music.youtube.com/", "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15" },
     body: JSON.stringify({ context: { client: REMIX }, ...body }),
   });
@@ -119,55 +122,64 @@ async function cachePut(k, v, ttl) {
   if (MEM.size > 500) MEM.delete(MEM.keys().next().value);
   try { await caches.default.put(CKEY(k), new Response(JSON.stringify(v), { headers: { "content-type": "application/json", "cache-control": `max-age=${Math.max(1, Math.floor(ttl))}` } })); } catch {}
 }
+async function cacheDel(k) {
+  MEM.delete(k);
+  try { await caches.default.delete(CKEY(k)); } catch {}
+}
+// Header uguali per visitor_id, player e audio: sempre lo stesso "dispositivo" visionOS.
+const vosHeaders = (vd) => ({ "User-Agent": VOS.ua, "X-Goog-Api-Format-Version": "2", "content-type": "application/json", ...(vd ? { "X-Goog-Visitor-Id": vd } : {}) });
+
+// Visitor id stabile (6 ore): cambiarlo a ogni errore sembra più un bot, non meno.
 async function visitor() {
   if (visitorCache.v && Date.now() - visitorCache.t < 6 * 3600e3) return visitorCache.v;
   const shared = await cacheGet("visitor");
   if (shared?.v) { visitorCache = { v: shared.v, t: Date.now() }; return shared.v; }
   const r = await fetch("https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false", {
     method: "POST",
-    headers: { "User-Agent": VOS.ua, "X-Goog-Api-Format-Version": "2", "content-type": "application/json" },
+    cache: "no-store",
+    headers: vosHeaders(""),
     body: JSON.stringify({ context: { client: VOS.client } }),
-  });
-  const v = (await r.json())?.responseContext?.visitorData || "";
-  visitorCache = { v, t: Date.now() };
-  if (v) await cachePut("visitor", { v }, 6 * 3600);
+  }).catch(() => null);
+  const v = (r?.ok && (await r.json().catch(() => null))?.responseContext?.visitorData) || "";
+  if (v) { visitorCache = { v, t: Date.now() }; await cachePut("visitor", { v }, 6 * 3600); }
   return v;
 }
 
+// "blocked": YouTube rifiuta il server (403, 429 o "conferma di non essere un bot"), non il brano.
 async function player(id) {
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const vd = await visitor();
-    const r = await fetch(`https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false&id=${id}`, {
-      method: "POST",
-      headers: { "User-Agent": VOS.ua, "X-Goog-Api-Format-Version": "2", "content-type": "application/json" },
-      body: JSON.stringify({ context: { client: { ...VOS.client, visitorData: vd } }, videoId: id, contentCheckOk: true, racyCheckOk: true }),
-    });
-    const p = await r.json();
-    const status = p?.playabilityStatus?.status || `HTTP ${r.status}`;
-    if (status !== "OK" && status !== "LOGIN_REQUIRED" && attempt === 0) {
-      visitorCache = { v: "", t: 0 };
-      continue;
-    }
-    const fmts = (p?.streamingData?.adaptiveFormats || []).filter((f) => (f.mimeType || "").startsWith("audio/mp4") && f.url);
-    fmts.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
-    // durata esatta dell'audio (approxDurationMs); Safari su iPhone a volte ne calcola una sbagliata
-    const exact = Number(fmts[0]?.approxDurationMs || 0) / 1000;
-    return { status, reason: p?.playabilityStatus?.reason || "", url: fmts[0]?.url || "", duration: exact || Number(p?.videoDetails?.lengthSeconds || 0) };
-  }
+  const vd = await visitor();
+  const r = await fetch(`https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false&id=${id}`, {
+    method: "POST",
+    cache: "no-store",
+    headers: vosHeaders(vd),
+    body: JSON.stringify({ context: { client: { ...VOS.client, visitorData: vd } }, videoId: id, contentCheckOk: true, racyCheckOk: true }),
+  });
+  const p = await r.json().catch(() => null);
+  const status = (r.ok && p?.playabilityStatus?.status) || `HTTP ${r.status}`;
+  const blocked = status === "LOGIN_REQUIRED" || r.status === 403 || r.status === 429;
+  const fmts = (p?.streamingData?.adaptiveFormats || []).filter((f) => (f.mimeType || "").startsWith("audio/mp4") && f.url);
+  fmts.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
+  // durata esatta dell'audio (approxDurationMs); Safari su iPhone a volte ne calcola una sbagliata
+  const exact = Number(fmts[0]?.approxDurationMs || 0) / 1000;
+  return { status, blocked, reason: p?.playabilityStatus?.reason || "", url: fmts[0]?.url || "", duration: exact || Number(p?.videoDetails?.lengthSeconds || 0) };
 }
 
 // Link audio riusati finché sono validi; dopo un blocco, una breve pausa senza disturbare YouTube.
-async function playerCached(id) {
-  const hit = await cacheGet("player/" + id);
-  if (hit) return hit;
-  const blocked = await cacheGet("blocked");
-  if (blocked) return { status: "LOGIN_REQUIRED", reason: "attesa dopo un blocco", url: "", duration: 0, wait: true };
+// fresh: l'app ha già provato e fallito → niente link vecchio né pausa, chiedi un link nuovo.
+async function playerCached(id, fresh = false) {
+  if (fresh) await cacheDel("player/" + id);
+  else {
+    const hit = await cacheGet("player/" + id);
+    if (hit) return hit;
+    const blocked = await cacheGet("blocked");
+    if (blocked) return { status: "LOGIN_REQUIRED", blocked: true, reason: "attesa dopo un blocco", url: "", duration: 0, wait: true };
+  }
   const p = await player(id);
-  if (p?.url) {
+  if (p.url) {
     const exp = Number(new URL(p.url).searchParams.get("expire") || 0);
     const ttl = exp ? exp - Date.now() / 1000 - 15 * 60 : 3 * 3600;
     if (ttl > 60) await cachePut("player/" + id, p, ttl);
-  } else if (p?.status === "LOGIN_REQUIRED") {
+  } else if (p.blocked) {
     await cachePut("blocked", { t: Date.now() }, 20);
   }
   return p;
@@ -416,10 +428,17 @@ async function lyrics(artistName, title, dur) {
   return { synced: hit?.syncedLyrics || "", plain: hit?.plainLyrics || "" };
 }
 
-async function stream(req, id) {
-  const p = await playerCached(id);
-  if (!p?.url) return json({ error: p?.reason || p?.status || "non disponibile" }, 502);
-  const up = await fetch(p.url, { headers: { "User-Agent": VOS.ua, Range: req.headers.get("range") || "bytes=0-" } });
+async function stream(req, id, fresh) {
+  const range = req.headers.get("range") || "bytes=0-";
+  const audio = (url) => fetch(url, { cache: "no-store", headers: { "User-Agent": VOS.ua, Range: range } });
+  let p = await playerCached(id, fresh);
+  let up = p.url ? await audio(p.url) : null;
+  // link già usato e rifiutato da googlevideo: uno nuovo, una volta sola
+  if (up && (up.status === 403 || up.status === 429) && !fresh) {
+    p = await playerCached(id, true);
+    up = p.url ? await audio(p.url) : null;
+  }
+  if (!up) return json({ error: p.reason || p.status || "non disponibile", status: p.status, blocked: !!p.blocked }, 502);
   const h = new Headers(cors);
   for (const k of ["content-type", "content-length", "content-range", "accept-ranges"]) {
     const v = up.headers.get(k);
@@ -457,8 +476,9 @@ export default {
         case "/api/home": return json(await home(), 200, 1800);
         case "/api/category": return json(await category(q("params")), 200, 3600);
         case "/api/radio": return json(await radio(q("v")), 200, 600);
-        case "/api/player": return json(await playerCached(q("v")));
-        case "/api/stream": return await stream(req, q("v"));
+        // fresh=1: tentativo dopo un errore; r=… (casuale) lo ignora il Worker, serve solo a rendere unico l'URL
+        case "/api/player": return json({ ...(await playerCached(q("v"), q("fresh") === "1")), colo: req.cf?.colo || "" });
+        case "/api/stream": return await stream(req, q("v"), q("fresh") === "1");
         case "/api/img": return await img(q("u"));
         case "/api/lyrics": return json(await lyrics(q("artist"), q("title"), +q("dur") || 0), 200, 86400);
         default: return json({ error: "not found" }, 404);
