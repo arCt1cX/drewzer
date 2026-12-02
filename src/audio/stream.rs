@@ -44,7 +44,8 @@ pub struct StreamBuf {
 
 enum Store {
     Mem(Vec<u8>),
-    Disk { file: std::fs::File, path: PathBuf, len: u64 },
+    // Arc: letture e scritture del file avvengono fuori dal lock (il disco può essere lento)
+    Disk { file: Arc<std::fs::File>, path: PathBuf, len: u64 },
 }
 
 struct Inner {
@@ -98,7 +99,7 @@ fn write_all_at(f: &std::fs::File, mut buf: &[u8], mut off: u64) -> io::Result<(
 impl StreamBuf {
     pub fn new(total: u64) -> Arc<Self> {
         let store = match (total > LARGE).then(spill_file).flatten() {
-            Some((file, path)) => Store::Disk { file, path, len: 0 },
+            Some((file, path)) => Store::Disk { file: Arc::new(file), path, len: 0 },
             None => Store::Mem(Vec::with_capacity(total.min(LARGE) as usize)),
         };
         Arc::new(Self {
@@ -131,19 +132,25 @@ impl StreamBuf {
 
     pub fn push(&self, bytes: &[u8]) {
         let mut g = self.inner.lock();
-        let res = match &mut g.store {
+        let disk = match &mut g.store {
             Store::Mem(v) => {
                 v.extend_from_slice(bytes);
-                Ok(())
+                None
             }
-            Store::Disk { file, len, .. } => {
-                let r = write_all_at(file, bytes, *len);
-                if r.is_ok() {
+            Store::Disk { file, len, .. } => Some((file.clone(), *len)),
+        };
+        let mut res = Ok(());
+        if let Some((file, off)) = disk {
+            // un solo scrittore (il downloader): si scrive oltre `len`, dove nessuno legge
+            drop(g);
+            res = write_all_at(&file, bytes, off);
+            g = self.inner.lock();
+            if res.is_ok() {
+                if let Store::Disk { len, .. } = &mut g.store {
                     *len += bytes.len() as u64;
                 }
-                r
             }
-        };
+        }
         if let Err(e) = res {
             g.failed = Some(format!("scrittura file temporaneo: {e}"));
         }
@@ -261,13 +268,20 @@ impl Read for StreamReader {
             }
             if self.pos < have {
                 let n = ((have - self.pos) as usize).min(out.len());
-                let got = match &g.store {
+                let disk = match &g.store {
                     Store::Mem(v) => {
                         let start = self.pos as usize;
                         out[..n].copy_from_slice(&v[start..start + n]);
-                        n
+                        None
                     }
-                    Store::Disk { file, .. } => read_at(file, &mut out[..n], self.pos)?,
+                    Store::Disk { file, .. } => Some(file.clone()),
+                };
+                let got = match disk {
+                    None => n,
+                    Some(f) => {
+                        drop(g);
+                        read_at(&f, &mut out[..n], self.pos)?
+                    }
                 };
                 self.pos += got as u64;
                 return Ok(got);

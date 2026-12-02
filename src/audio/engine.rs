@@ -226,12 +226,14 @@ fn build_output(sh: &Arc<Shared>) -> anyhow::Result<(Output, RbProd)> {
     let dev = host.default_output_device().ok_or_else(|| anyhow::anyhow!("nessun dispositivo audio"))?;
     let supported = dev.default_output_config()?;
     let fmt = supported.sample_format();
-    let config: cpal::StreamConfig = supported.into();
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut config: cpal::StreamConfig = supported.into();
     let rate = config.sample_rate.0;
     let channels = config.channels as usize;
 
-    // ~250 ms di buffer stereo
-    let cap = (rate as usize / 4) * 2;
+    // ~2 s di buffer stereo tra decoder e uscita: il decoder può restare fermo a lungo
+    // (PC sotto carico) senza che si senta nulla
+    let cap = (rate as usize * 2) * 2;
     let rb = HeapRb::<f32>::new(cap);
     let (prod, cons) = rb.split();
     *sh.cons.lock() = Some(cons);
@@ -245,18 +247,34 @@ fn build_output(sh: &Arc<Shared>) -> anyhow::Result<(Output, RbProd)> {
     *sh.dev_info.lock() = format!("{} | {:?} {} Hz {} ch", dev_name, fmt, rate, channels);
     log::info!("uscita audio: {}", sh.dev_info.lock());
 
-    let err_sh = sh.clone();
-    let err_fn = move |e: cpal::StreamError| {
-        log::warn!("errore uscita audio: {e}");
-        err_sh.device_lost.store(true, Ordering::SeqCst);
+    let build = |config: &cpal::StreamConfig| -> anyhow::Result<cpal::Stream> {
+        let err_sh = sh.clone();
+        let err_fn = move |e: cpal::StreamError| {
+            log::warn!("errore uscita audio: {e}");
+            err_sh.device_lost.store(true, Ordering::SeqCst);
+        };
+        Ok(match fmt {
+            cpal::SampleFormat::F32 => build_typed::<f32>(&dev, config, sh.clone(), channels, err_fn)?,
+            cpal::SampleFormat::I16 => build_typed::<i16>(&dev, config, sh.clone(), channels, err_fn)?,
+            cpal::SampleFormat::U16 => build_typed::<u16>(&dev, config, sh.clone(), channels, err_fn)?,
+            cpal::SampleFormat::I32 => build_typed::<i32>(&dev, config, sh.clone(), channels, err_fn)?,
+            other => anyhow::bail!("formato audio non supportato: {other:?}"),
+        })
     };
-
-    let stream = match fmt {
-        cpal::SampleFormat::F32 => build_typed::<f32>(&dev, &config, sh.clone(), channels, err_fn)?,
-        cpal::SampleFormat::I16 => build_typed::<i16>(&dev, &config, sh.clone(), channels, err_fn)?,
-        cpal::SampleFormat::U16 => build_typed::<u16>(&dev, &config, sh.clone(), channels, err_fn)?,
-        cpal::SampleFormat::I32 => build_typed::<i32>(&dev, &config, sh.clone(), channels, err_fn)?,
-        other => anyhow::bail!("formato audio non supportato: {other:?}"),
+    // Buffer WASAPI di ~80 ms invece del minimo (~10 ms): se Windows ritarda il thread
+    // audio (programmi che si aprono) c'è margine prima che si senta un buco.
+    #[cfg(windows)]
+    {
+        config.buffer_size = cpal::BufferSize::Fixed(rate * 8 / 100);
+    }
+    let stream = match build(&config) {
+        Ok(s) => s,
+        Err(e) if config.buffer_size != cpal::BufferSize::Default => {
+            log::warn!("buffer audio fisso non accettato ({e}): uso quello predefinito");
+            config.buffer_size = cpal::BufferSize::Default;
+            build(&config)?
+        }
+        Err(e) => return Err(e),
     };
     Ok((Output { stream, rate, channels, playing: false, dev_name }, prod))
 }
@@ -275,10 +293,18 @@ where
     let rate = config.sample_rate.0 as f32;
     // rampa di ~12 ms per le dissolvenze
     let step = 1.0 / (rate * 0.012);
-    let mut scratch: Vec<f32> = Vec::with_capacity(8192);
+    // niente allocazioni nella callback: 1 s stereo basta per qualsiasi buffer
+    let mut scratch: Vec<f32> = Vec::with_capacity(config.sample_rate.0 as usize * 2);
+    let mut boosted = false;
     let stream = dev.build_output_stream(
         config,
         move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
+            if !boosted {
+                // cpal 0.15 prova ad alzare la priorità ma passa un thread id come handle:
+                // non funziona. Lo facciamo noi, come i browser (MMCSS "Pro Audio").
+                boosted = true;
+                boost_thread(ThreadKind::Output);
+            }
             let frames = data.len() / channels;
             scratch.clear();
             scratch.resize(frames * 2, 0.0);
@@ -336,6 +362,39 @@ where
     )?;
     Ok(stream)
 }
+
+enum ThreadKind {
+    /// callback di uscita: tempo reale
+    Output,
+    /// decoder: sopra il normale (ha 2 s di margine)
+    Decoder,
+}
+
+#[cfg(windows)]
+fn boost_thread(kind: ThreadKind) {
+    use windows::Win32::System::Threading::{
+        AvSetMmThreadCharacteristicsW, GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_TIME_CRITICAL,
+    };
+    unsafe {
+        match kind {
+            ThreadKind::Output => {
+                let mut idx = 0u32;
+                if let Err(e) = AvSetMmThreadCharacteristicsW(windows::core::w!("Pro Audio"), &mut idx) {
+                    log::warn!("MMCSS non disponibile: {e}");
+                }
+                if let Err(e) = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) {
+                    log::warn!("priorità thread audio: {e}");
+                }
+            }
+            ThreadKind::Decoder => {
+                let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn boost_thread(_kind: ThreadKind) {}
 
 // ---------------------------------------------------------------------------
 // Decodifica
@@ -807,6 +866,7 @@ impl DecoderThread {
     }
 
     fn run(mut self) {
+        boost_thread(ThreadKind::Decoder);
         loop {
             // 1) comandi
             let busy = self.cur.is_some() || !self.pending.is_empty();
@@ -878,7 +938,8 @@ impl DecoderThread {
                     let _ = self.ev.send(Event::Started { key });
                 }
             }
-            let ring_empty = self.sh.cons.lock().as_ref().map(|c| c.occupied_len() == 0).unwrap_or(true);
+            // senza lock: la callback non deve mai trovare il ring occupato (= silenzio)
+            let ring_empty = self.sh.consumed.load(Ordering::SeqCst) >= self.produced;
             if self.cur.is_none() && self.pending.is_empty() && ring_empty && !self.finished_sent {
                 self.finished_sent = true;
                 let _ = self.ev.send(Event::Finished { key: self.last_key });
