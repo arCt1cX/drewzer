@@ -39,6 +39,8 @@ const P = {
   minus: "M5 11h14v2H5z",
   note: "M9 18.5a3 3 0 1 1-2-2.8V5.5l12-2.5v12.5a3 3 0 1 1-2-2.8V7.6l-8 1.7z",
   save: "M5 3h11l3 3v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm2 2v4h8V5zm5 8a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z",
+  download: "M11 3h2v9.2l3.3-3.3 1.4 1.4L12 16l-5.7-5.7 1.4-1.4 3.3 3.3zM5 18h14v2H5z",
+  done: "M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20zm-1.2 13.6 6.4-6.4-1.4-1.4-5 5-2.4-2.4-1.4 1.4z",
 };
 const ic = (n) => `<svg viewBox="0 0 24 24"><path d="${P[n]}"/></svg>`;
 
@@ -102,6 +104,7 @@ function trackRows(page, key, list, opts = {}) {
       <div class="tx"><div class="t1">${esc(t.title)}</div><div class="t2">${esc([t.artist, opts.num ? "" : t.album].filter(Boolean).join(" · "))}</div></div>
       <span class="eq"><i></i><i></i><i></i></span>
       ${isLiked(t.id) ? `<svg class="heartS" viewBox="0 0 24 24"><path d="${P.heart}"/></svg>` : ""}
+      ${dlBadge(t.id)}
       ${opts.dur && t.duration ? `<span class="dur">${fmt(t.duration)}</span>` : ""}
       <button class="dots" data-more="${key}" data-i="${i}" aria-label="Altro">${ic("dots")}</button>
     </div>`).join("")}</div>`;
@@ -249,7 +252,7 @@ function onPageClick(e, page) {
 // ------------------------------------------------------------------ menu laterale
 const DRAWER = [
   ["home", "Home", "home"], ["search", "Cerca", "search"], ["library", "Libreria", "lib"],
-  ["likes", "Preferiti", "heart"], ["playlists", "Playlist", "queue"], ["recent", "Ascoltati di recente", "clock"],
+  ["likes", "Preferiti", "heart"], ["playlists", "Playlist", "queue"], ["downloads", "Scaricati", "download"], ["recent", "Ascoltati di recente", "clock"],
   null, ["settings", "Impostazioni", "gear"],
 ];
 function buildDrawer() {
@@ -412,8 +415,8 @@ PAGES.album = {
       const a = await api("album?id=" + encodeURIComponent(page.params.id), 3600e3);
       page.title = a.title; nav._chrome();
       page.el.innerHTML = detailHeader(a.thumb, a.title, a.artist, [a.subtitle, a.tracks.length ? `${a.tracks.length} brani` : ""].filter(Boolean).join(" · "), a.artistId ? "artist" : "") +
-        playButtons() + `<div class="acts" style="padding-top:0"><button class="btn" data-act="save">${ic("save")}Salva come playlist</button></div>` + trackRows(page, "tracks", a.tracks, { num: true, dur: true });
-      page.actions = { ...stdActions(page, () => a.tracks), save: () => saveAsPlaylist(a.title, a.tracks), artist: () => a.artistId && nav.push("artist", { id: a.artistId, title: a.artist }) };
+        playButtons() + `<div class="acts" style="padding-top:0"><button class="btn" data-act="save">${ic("save")}Salva</button><button class="btn" data-act="dl">${ic("download")}Scarica</button></div>` + trackRows(page, "tracks", a.tracks, { num: true, dur: true });
+      page.actions = { ...stdActions(page, () => a.tracks), save: () => saveAsPlaylist(a.title, a.tracks), dl: () => dl.add(a.tracks), artist: () => a.artistId && nav.push("artist", { id: a.artistId, title: a.artist }) };
     } catch (e) { page.el.innerHTML = emptyBox("album", "Album non disponibile", String(e.message || e)); }
   },
 };
@@ -426,8 +429,8 @@ PAGES.ytplaylist = {
       const a = await api("playlist?id=" + encodeURIComponent(page.params.id), 1800e3);
       page.title = a.title || page.params.title; nav._chrome();
       page.el.innerHTML = detailHeader(a.thumb, a.title || page.params.title, "", a.subtitle) + playButtons() +
-        `<div class="acts" style="padding-top:0"><button class="btn" data-act="save">${ic("save")}Salva come playlist</button></div>` + trackRows(page, "tracks", a.tracks, { dur: true });
-      page.actions = { ...stdActions(page, () => a.tracks), save: () => saveAsPlaylist(a.title || page.params.title, a.tracks) };
+        `<div class="acts" style="padding-top:0"><button class="btn" data-act="save">${ic("save")}Salva</button><button class="btn" data-act="dl">${ic("download")}Scarica</button></div>` + trackRows(page, "tracks", a.tracks, { dur: true });
+      page.actions = { ...stdActions(page, () => a.tracks), save: () => saveAsPlaylist(a.title || page.params.title, a.tracks), dl: () => dl.add(a.tracks) };
     } catch (e) { page.el.innerHTML = emptyBox("queue", "Playlist non disponibile", String(e.message || e)); }
   },
 };
@@ -486,13 +489,14 @@ PAGES.library = {
     page.el.innerHTML = `<div class="lt">Libreria</div>
       <div class="group">
         <button class="gi" data-act="likes"><b>Preferiti</b><span>${lib.likes.length} ›</span></button>
+        <button class="gi" data-act="downloads"><b>Scaricati</b><span>${Object.keys(dl.index).length} ›</span></button>
         <button class="gi" data-act="recent"><b>Ascoltati di recente</b><span>${lib.recent.length} ›</span></button>
       </div>
       <div class="gl">Playlist</div>
       <div class="list">${pl.map((p, i) => `<div class="row" data-act="open" data-i="${i}" role="button"><img class="cv" src="${esc(p.tracks[0]?.thumb || "/icon.svg")}" alt=""><div class="tx"><div class="t1">${esc(p.name)}</div><div class="t2">${p.tracks.length} brani</div></div></div>`).join("")}
       <button class="row" data-act="new"><div class="cv tileNew" style="width:50px;height:50px;border-radius:8px">${ic("plus")}</div><div class="tx"><div class="t1" style="color:var(--a)">Nuova playlist</div></div></button></div>`;
     page.actions = {
-      likes: () => nav.push("likes"), recent: () => nav.push("recent"), new: () => newPlaylist(),
+      likes: () => nav.push("likes"), recent: () => nav.push("recent"), downloads: () => nav.push("downloads"), new: () => newPlaylist(),
       open: (el) => nav.push("playlist", { id: pl[+el.dataset.i].id }),
     };
   },
@@ -504,8 +508,8 @@ PAGES.likes = {
   render(page) {
     const l = lib.likes;
     page.el.innerHTML = `<div class="hero"><div class="tileLiked" style="width:min(50vw,200px);height:min(50vw,200px);border-radius:16px">${ic("heart")}</div><h1>Preferiti</h1><div class="meta">${l.length} brani</div></div>` +
-      (l.length ? playButtons() + trackRows(page, "tracks", l) : emptyBox("heart", "Ancora nessun brano", "Tocca il cuore nel player o «Aggiungi ai Preferiti» dal menu di un brano."));
-    page.actions = stdActions(page, () => lib.likes);
+      (l.length ? playButtons(`<button class="btn" data-act="dl" style="flex:0 0 50px" aria-label="Scarica">${ic("download")}</button>`) + trackRows(page, "tracks", l) : emptyBox("heart", "Ancora nessun brano", "Tocca il cuore nel player o «Aggiungi ai Preferiti» dal menu di un brano."));
+    page.actions = { ...stdActions(page, () => lib.likes), dl: () => dl.add(lib.likes) };
   },
 };
 
@@ -530,6 +534,7 @@ PAGES.playlist = {
     page.actions = {
       ...stdActions(page, () => pl.tracks),
       more: () => sheet([
+        { icon: "download", label: "Scarica tutta la playlist", fn: () => dl.add(pl.tracks) },
         { icon: "edit", label: "Rinomina", fn: () => renamePlaylist(pl) },
         { icon: "trash", label: "Elimina playlist", red: true, fn: () => deletePlaylist(pl) },
       ], { title: pl.name }),
@@ -551,14 +556,16 @@ PAGES.settings = {
       </div>
       <div class="gl">Dati</div>
       <div class="group">
+        <button class="gi" data-act="downloads"><b>Brani scaricati</b><span>${Object.keys(dl.index).length} · ${fmtSize(dl.totalSize())} ›</span></button>
         <button class="gi" data-act="clearRecent"><b>Svuota «Ascoltati di recente»</b></button>
         <button class="gi red" data-act="reset"><b>Cancella tutta la libreria</b></button>
       </div>
-      <div class="about">Drewzer per iPhone · 0.3.2<br>Libreria salvata solo su questo telefono.<br>Per installarla: Condividi → «Aggiungi alla schermata Home».</div>`;
+      <div class="about">Drewzer per iPhone · 0.4.0<br>Libreria salvata solo su questo telefono.<br>Per installarla: Condividi → «Aggiungi alla schermata Home».</div>`;
     page.actions = {
       accent: (el) => { s.accent = +el.dataset.i; save("settings"); applyAccent(); this.render(page); },
       end: () => sheet([["restart", "Ricomincia"], ["similar", "Brani simili"], ["stop", "Fermati"]].map(([k, l]) => ({ label: (s.endMode === k ? "✓  " : "") + l, fn: () => { player.setEnd(k); this.render(page); } })), { title: "Quando la coda finisce" }),
       proxy: () => { s.proxy = !s.proxy; save("settings"); this.render(page); },
+      downloads: () => nav.push("downloads"),
       clearRecent: () => { lib.recent = []; lib.plays = {}; save("recent"); save("plays"); toast("Cronologia svuotata"); },
       reset: () => sheet([{ label: "Cancella tutto", red: true, icon: "trash", fn: () => { for (const k of ["likes", "playlists", "recent", "plays", "searches"]) { lib[k] = Array.isArray(lib[k]) ? [] : {}; save(k); } toast("Libreria cancellata"); } }], { title: "Cancellare preferiti, playlist e cronologia?" }),
     };
@@ -626,6 +633,9 @@ function trackSheet(t, ctx = {}) {
     { icon: "queue", label: "Aggiungi alla coda", fn: () => player.enqueue(t) },
     { icon: "heart", label: isLiked(t.id) ? "Rimuovi dai Preferiti" : "Aggiungi ai Preferiti", fn: () => toggleLike(t) },
     { icon: "listAdd", label: "Aggiungi a playlist…", fn: () => pickPlaylist(t) },
+    dl.has(t.id)
+      ? { icon: "trash", label: "Rimuovi dai download", fn: () => dl.remove(t.id) }
+      : dl.queued(t.id) ? { icon: "download", label: "Download in corso…", fn: () => {} } : { icon: "download", label: "Scarica per ascoltarla offline", fn: () => dl.add([t]) },
     { icon: "radio", label: "Radio dal brano", fn: () => player.radioFrom(t) },
   ];
   if (t.albumId) items.push({ icon: "album", label: "Vai all'album", fn: () => nav.push("album", { id: t.albumId, title: t.album }) });
@@ -648,6 +658,125 @@ function toggleLike(t) {
 }
 
 // ------------------------------------------------------------------ player
+// ------------------------------------------------------------------ download per l'ascolto offline
+// L'audio passa da Cloudflare (googlevideo non permette di scaricarlo dal browser) a pezzi da 1 MB
+// e finisce nella Cache Storage della PWA, che iOS non cancella per le app aggiunte alla Home.
+const OFFLINE = "drewzer-offline";
+const fmtSize = (b) => (b > 1e9 ? (b / 1e9).toFixed(1) + " GB" : Math.max(0, Math.round(b / 1e6)) + " MB");
+function dlBadge(id) {
+  if (dl.has(id)) return `<svg class="dlS" viewBox="0 0 24 24"><path d="${P.done}"/></svg>`;
+  if (dl.queued(id)) return `<span class="dlP" data-dlp="${id}" style="--p:${Math.round((dl.progress[id] || 0) * 100)}%"></span>`;
+  return "";
+}
+const dl = {
+  index: DB.get("downloads", {}),
+  queue: [],
+  progress: {},
+  busy: false,
+  has(id) { return !!this.index[id]; },
+  queued(id) { return this.queue.some((t) => t.id === id); },
+  totalSize() { return Object.values(this.index).reduce((s, x) => s + (x.size || 0), 0); },
+  add(tracks) {
+    const todo = tracks.filter((t) => t && t.id && !this.has(t.id) && !this.queued(t.id)).map(slim);
+    if (!todo.length) return toast(tracks.length > 1 ? "Già tutto scaricato" : "Già scaricato");
+    this.queue.push(...todo);
+    toast(todo.length > 1 ? `Scarico ${todo.length} brani…` : "Download avviato");
+    try { navigator.storage?.persist?.(); } catch {}
+    this.changed();
+    this.run();
+  },
+  async run() {
+    if (this.busy) return;
+    this.busy = true;
+    let ok = 0, ko = 0;
+    while (this.queue.length) {
+      const t = this.queue[0];
+      try { await this.fetchTrack(t); ok++; }
+      catch (e) {
+        ko++;
+        // YouTube blocca il server: inutile continuare adesso
+        if (/LOGIN_REQUIRED|bot/i.test(String(e.message))) { toast("YouTube sta bloccando il server: riprova a scaricare più tardi"); this.queue = []; break; }
+      }
+      this.queue.shift();
+      delete this.progress[t.id];
+      this.changed();
+    }
+    this.busy = false;
+    if (ok || ko) toast(ko ? `Scaricati ${ok} brani, ${ko} non riusciti` : ok > 1 ? `Scaricati ${ok} brani` : "Brano scaricato");
+  },
+  async fetchTrack(t) {
+    const CH = 1 << 20;
+    const parts = [];
+    let pos = 0, total = 0;
+    do {
+      const r = await fetch(`/api/stream?v=${t.id}`, { headers: { Range: `bytes=${pos}-${pos + CH - 1}` } });
+      if (r.status !== 206 && r.status !== 200) { let m = "HTTP " + r.status; try { m = (await r.json()).error || m; } catch {} throw new Error(m); }
+      const b = await r.arrayBuffer();
+      if (!b.byteLength) throw new Error("vuoto");
+      parts.push(b);
+      pos += b.byteLength;
+      const cr = r.headers.get("content-range");
+      total = cr ? +cr.split("/")[1] : pos;
+      if (r.status === 200) break;
+      this.progress[t.id] = pos / total;
+      this.paintProgress(t.id);
+    } while (pos < total);
+    const blob = new Blob(parts, { type: "audio/mp4" });
+    const c = await caches.open(OFFLINE);
+    await c.put("/offline/" + t.id, new Response(blob, { headers: { "content-type": "audio/mp4" } }));
+    // copertina e testo, così sono disponibili anche senza rete
+    try { const ic = await caches.open("drewzer-img"); if (t.thumb && !(await ic.match(t.thumb))) await ic.put(t.thumb, await fetch(t.thumb, { mode: "no-cors", referrerPolicy: "no-referrer" })); } catch {}
+    let lyrics = null;
+    try { lyrics = await api(`lyrics?artist=${encodeURIComponent(t.artist)}&title=${encodeURIComponent(t.title)}&dur=${t.duration || ""}`, 86400e3); } catch {}
+    this.index[t.id] = { t, size: blob.size, at: Date.now(), dur: urlCache.get(t.id)?.dur || t.duration || 0, lyrics };
+    DB.set("downloads", this.index);
+  },
+  async blobUrl(id) {
+    try { const c = await caches.open(OFFLINE); const r = await c.match("/offline/" + id); return r ? URL.createObjectURL(await r.blob()) : null; } catch { return null; }
+  },
+  async remove(id, quiet) {
+    try { const c = await caches.open(OFFLINE); await c.delete("/offline/" + id); } catch {}
+    delete this.index[id];
+    DB.set("downloads", this.index);
+    if (!quiet) toast("Rimosso dai download");
+    this.changed();
+  },
+  async clear() {
+    try { await caches.delete(OFFLINE); } catch {}
+    this.index = {}; DB.set("downloads", this.index); this.queue = [];
+    toast("Download eliminati"); this.changed();
+  },
+  paintProgress(id) { $$(`[data-dlp="${id}"]`).forEach((e) => e.style.setProperty("--p", Math.round((this.progress[id] || 0) * 100) + "%")); },
+  changed() {
+    for (const p of nav.stack) {
+      if (p.name === "downloads" || p.name === "settings" || p.name === "library") { p.refresh(); continue; }
+      $$(".row[data-l]", p.el).forEach((r) => {
+        const t = p.lists[r.dataset.l]?.[+r.dataset.i];
+        if (!t) return;
+        r.querySelector(".dlS, .dlP")?.remove();
+        const b = dlBadge(t.id);
+        if (b) r.querySelector(".eq").insertAdjacentHTML("afterend", b);
+      });
+    }
+  },
+};
+
+PAGES.downloads = {
+  title: () => "Scaricati",
+  render(page) {
+    const items = Object.values(dl.index).sort((a, b) => b.at - a.at).map((x) => x.t);
+    const busy = dl.queue.length;
+    page.el.innerHTML = `<div class="lt">Scaricati</div><div class="lsub">${items.length} brani · ${fmtSize(dl.totalSize())}${busy ? ` · ${busy} in download` : ""}<br>Si ascoltano anche senza internet.</div>` +
+      (items.length ? playButtons(`<button class="btn" data-act="more" style="flex:0 0 50px" aria-label="Altro">${ic("dots")}</button>`) + trackRows(page, "tracks", items) : "") +
+      (busy ? sec("In download") + trackRows(page, "q", dl.queue) : "") +
+      (!items.length && !busy ? emptyBox("download", "Nessun brano scaricato", "Dal menu ⋯ di un brano tocca «Scarica», oppure «Scarica» su un album o una playlist.") : "");
+    page.actions = {
+      ...stdActions(page, () => items),
+      more: () => sheet([{ icon: "trash", label: "Elimina tutti i download", red: true, fn: () => sheet([{ icon: "trash", label: "Elimina", red: true, fn: () => dl.clear() }], { title: `Eliminare ${items.length} brani scaricati (${fmtSize(dl.totalSize())})?` }) }], { title: "Scaricati" }),
+    };
+  },
+};
+
 // Link audio salvati sul telefono (anche chiudendo l'app) finché YouTube li considera validi:
 // meno richieste a YouTube = meno blocchi.
 const urlCache = {
@@ -707,6 +836,24 @@ const player = {
     this.via = "";
     this.knownDur = t.duration || 0;
     this.endFired = false;
+    // scaricato: suona dal telefono, senza internet e senza chiedere niente a YouTube
+    if (dl.has(t.id)) {
+      const u = await dl.blobUrl(t.id);
+      if (gen !== this.gen) return;
+      if (u) {
+        this.knownDur = dl.index[t.id].dur || t.duration || 0;
+        this.load(u, "offline", gen);
+        this.maybeRadio(false);
+        return;
+      }
+    }
+    if (!navigator.onLine) {
+      // senza rete: passa al prossimo brano scaricato della coda
+      const k = this.queue.findIndex((x, i) => i > this.pos && dl.has(x.id));
+      if (k > 0) { toast("Sei offline: suono i brani scaricati"); this.pos = k; this.start(); }
+      else { au.pause(); this.ui(); toast("Sei offline: puoi ascoltare solo i brani scaricati"); this.retryOnPlay = true; }
+      return;
+    }
     try {
       if (lib.settings.proxy) this.load("/api/stream?v=" + t.id, "proxy", gen);
       else {
@@ -743,6 +890,8 @@ const player = {
   },
   // carica una sorgente e si ricorda quale: gli errori di sorgenti vecchie vengono ignorati
   load(url, via, gen) {
+    if (this.blob && this.blob !== url) { URL.revokeObjectURL(this.blob); this.blob = null; }
+    if (via === "offline") this.blob = url;
     this.via = via;
     au.src = url;
     this.src = au.src;
@@ -753,6 +902,12 @@ const player = {
   fallback(gen = this.gen) {
     const t = this.cur();
     if (!t || gen !== this.gen) return;
+    if (this.via === "offline") {
+      // file scaricato rovinato: lo tolgo e provo dalla rete
+      dl.remove(t.id, true);
+      this.start();
+      return;
+    }
     if (this.via !== "proxy") {
       urlCache.delete(t.id);
       this.load("/api/stream?v=" + t.id, "proxy", gen);
@@ -889,7 +1044,8 @@ const player = {
   async loadLyrics(t) {
     this.lyr = null; this.lyrFor = t.id; this.drawLyrics();
     try {
-      const j = await api(`lyrics?artist=${encodeURIComponent(t.artist)}&title=${encodeURIComponent(t.title)}&dur=${t.duration || ""}`, 86400e3);
+      const saved = dl.index[t.id]?.lyrics;
+      const j = saved || await api(`lyrics?artist=${encodeURIComponent(t.artist)}&title=${encodeURIComponent(t.title)}&dur=${t.duration || ""}`, 86400e3);
       if (this.lyrFor !== t.id) return;
       if (j.synced) this.lyr = { synced: true, lines: j.synced.split("\n").map((l) => { const m = l.match(/^\[(\d+):(\d+(?:\.\d+)?)\]\s*(.*)$/); return m ? { t: +m[1] * 60 + +m[2], x: m[3] || "♪" } : null; }).filter(Boolean) };
       else if (j.plain) this.lyr = { synced: false, lines: j.plain.split("\n").map((x) => ({ t: 0, x })) };
