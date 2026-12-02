@@ -101,10 +101,11 @@ component Cov inherits Rectangle {
     in property <bool> has;
     in property <bool> round;
     in property <color> tint: Theme.surface3;
+    in property <bool> blob: true;
     border-radius: round ? self.width / 2 : 22 * Tv.u;
     clip: true;
     background: tint;
-    if !root.has: Rectangle {
+    if !root.has && root.blob: Rectangle {
         x: parent.width * 0.42;
         y: parent.height * 0.42;
         width: parent.width * 0.75;
@@ -146,6 +147,7 @@ component Card inherits Rectangle {
                 src: card.cover;
                 has: card.has-cover;
                 tint: card.kind == "liked" ? Theme.accent-lo : card.tint;
+                blob: card.kind != "liked";
                 if card.kind == "liked" && !card.has-cover: Image {
                     source: @image-url("icons/heart-fill.svg");
                     colorize: Theme.accent;
@@ -176,7 +178,7 @@ component CardRowView inherits Rectangle {
     in property <TvRow> data;
     in property <bool> active;
     property <length> step: 290 * Tv.u + 36 * Tv.u;
-    height: 470 * Tv.u;
+    height: 510 * Tv.u;
     Text {
         x: 6 * Tv.u;
         y: 0;
@@ -280,7 +282,7 @@ component NowChip inherits Rectangle {
         VerticalLayout {
             alignment: center;
             Text { text: Tv.np-title; font-size: 21 * Tv.u; font-weight: 700; color: Theme.text; max-width: 420 * Tv.u; overflow: elide; }
-            Text { text: Tv.playing ? "♪ " + Tv.np-sub : Tv.np-sub; font-size: 17 * Tv.u; color: Theme.muted; max-width: 420 * Tv.u; overflow: elide; }
+            Text { text: Tv.np-sub; font-size: 17 * Tv.u; color: Theme.muted; max-width: 420 * Tv.u; overflow: elide; }
         }
     }
 }
@@ -296,7 +298,7 @@ component RowsScreen inherits Rectangle {
     Rectangle {
         x: 76 * Tv.u;
         width: parent.width - 76 * Tv.u;
-        y: 58 * Tv.u - max(0, Tv.row) * 470 * Tv.u - (Tv.row > 0 ? 150 * Tv.u : 0);
+        y: 58 * Tv.u - max(0, Tv.row) * 510 * Tv.u - (Tv.row > 0 ? 150 * Tv.u : 0);
         animate y { duration: 360ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
         // intestazione
         Rectangle {
@@ -333,14 +335,14 @@ component RowsScreen inherits Rectangle {
             wrap: word-wrap;
         }
         for r[i] in Tv.rows: CardRowView {
-            y: 150 * Tv.u + i * 470 * Tv.u;
+            y: 150 * Tv.u + i * 510 * Tv.u;
             width: parent.width;
             data: r;
             active: i == Tv.row && !Tv.rail-focus;
         }
     }
     // suggerimenti fissi in basso, su una sfumatura
-    if root.show-hints && Tv.rows.length > 0 && !Tv.rail-focus: Rectangle {
+    if root.show-hints && Tv.rows.length > 0 && !Tv.rail-focus && Tv.row == 0: Rectangle {
         y: parent.height - self.height;
         height: 120 * Tv.u;
         background: @linear-gradient(180deg, Theme.bg.with-alpha(0) 0%, Theme.bg.with-alpha(0.92) 55%, Theme.bg 100%);
@@ -363,7 +365,7 @@ component SearchScreen inherits Rectangle {
     Rectangle {
         x: 76 * Tv.u;
         width: parent.width - 76 * Tv.u;
-        y: 58 * Tv.u - (Tv.row > 0 ? 470 * Tv.u : 0) - max(0, Tv.row - 1) * 470 * Tv.u;
+        y: 58 * Tv.u - (Tv.row > 0 ? 470 * Tv.u : 0) - max(0, Tv.row - 1) * 510 * Tv.u;
         animate y { duration: 360ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
         Rectangle {
             y: 0;
@@ -439,7 +441,7 @@ component SearchScreen inherits Rectangle {
             color: Theme.muted;
         }
         for r[i] in Tv.rows: CardRowView {
-            y: 470 * Tv.u + i * 470 * Tv.u;
+            y: 470 * Tv.u + i * 510 * Tv.u;
             width: parent.width;
             data: r;
             active: i + 1 == Tv.row && !Tv.rail-focus;
@@ -838,7 +840,7 @@ component PlayerScreen inherits Rectangle {
         if Tv.p-area == 0: Chip { key: "▲"; text: @tr("queue"); }
         if Tv.p-area == 0: Chip { key: "▼"; text: @tr("controls"); }
         if Tv.p-area == 0: Chip { key: "◀ ▶"; text: @tr("10 s · twice: change song"); }
-        if Tv.p-area == 0: Chip { key: @tr("Hold OK"); text: "♥"; }
+        if Tv.p-area == 0: Chip { key: @tr("Hold OK"); text: @tr("add to Favorites"); }
         if Tv.p-area == 3 && !Tv.moving: Chip { key: "OK"; text: @tr("play"); }
         if Tv.p-area == 3 && !Tv.moving: Chip { key: @tr("Hold OK"); text: @tr("move"); }
         if Tv.p-area == 3 && !Tv.moving: Chip { key: "◀"; text: @tr("close"); }

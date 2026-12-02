@@ -373,3 +373,13 @@ msgstr "In riproduzione"
 
 msgid "Remote guide"
 msgstr "Guida al telecomando"
+
+msgid "add to Favorites"
+msgstr "aggiungi ai Preferiti"
+
+msgid "Media keys"
+msgstr "Tasti multimediali"
+
+msgid "Play/pause, next and previous work everywhere"
+msgstr "Play/pausa, avanti e indietro funzionano ovunque"
+

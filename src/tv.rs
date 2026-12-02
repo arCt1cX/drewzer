@@ -2182,7 +2182,7 @@ impl TvCtl {
             Some(i) => {
                 self.st.borrow_mut().qpos = i;
                 self.start_current();
-                self.osd(tf!("⏭  {}", "⏭  {}", self.st.borrow().cur.as_ref().map(|t| t.title.clone()).unwrap_or_default()));
+                self.osd(tf!("▶▶  {}", "▶▶  {}", self.st.borrow().cur.as_ref().map(|t| t.title.clone()).unwrap_or_default()));
             }
             None => {
                 self.toast(tr("Finding similar songs…", "Cerco brani simili…"));
@@ -2202,7 +2202,7 @@ impl TvCtl {
         }
         self.st.borrow_mut().qpos = q - 1;
         self.start_current();
-        self.osd(tf!("⏮  {}", "⏮  {}", self.st.borrow().cur.as_ref().map(|t| t.title.clone()).unwrap_or_default()));
+        self.osd(tf!("◀◀  {}", "◀◀  {}", self.st.borrow().cur.as_ref().map(|t| t.title.clone()).unwrap_or_default()));
     }
 
     fn play_pause(self: &Rc<Self>) {
@@ -2234,7 +2234,7 @@ impl TvCtl {
         }
         self.st.borrow_mut().playing = !playing;
         self.tv(|t| t.set_playing(!playing));
-        self.osd(if playing { tr("❚❚  Pause", "❚❚  Pausa") } else { tr("▶  Play", "▶  Riproduzione") });
+        self.osd(if playing { tr("▮▮  Pause", "▮▮  Pausa") } else { tr("▶  Play", "▶  Riproduzione") });
     }
 
     fn seek_rel(&self, d: f64) {
@@ -2255,7 +2255,7 @@ impl TvCtl {
             t.set_pos_text(ss(fmt_or_zero(secs)));
         });
         if show {
-            self.osd(tr("⏮  From the start", "⏮  Dall'inizio"));
+            self.osd(tr("◀◀  From the start", "◀◀  Dall'inizio"));
         }
     }
 
@@ -2264,7 +2264,7 @@ impl TvCtl {
         if self.svc.db.set_liked(t, liked).is_ok() {
             if liked {
                 self.st.borrow_mut().liked.insert(t.id.clone());
-                self.toast(tr("♥  Added to Favorites", "♥  Aggiunto ai Preferiti"));
+                self.toast(tr("Added to Favorites", "Aggiunto ai Preferiti"));
             } else {
                 self.st.borrow_mut().liked.remove(&t.id);
                 self.toast(tr("Removed from Favorites", "Rimosso dai Preferiti"));

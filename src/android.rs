@@ -19,6 +19,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+/// Fase del giro del loop principale (diagnostica: un watchdog la stampa se il loop si blocca).
+static STAGE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static BEAT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn stage(s: u32) {
+    STAGE.store(s, Ordering::Relaxed);
+    BEAT.fetch_add(1, Ordering::Relaxed);
+}
+
 /// Altezza massima del disegno (le TV 4K vengono scalate dal compositore).
 const MAX_H: i32 = 1080;
 
@@ -100,9 +109,27 @@ impl Platform for TvPlatform {
         let surf = RefCell::new(Surface { nw: None, w: 0, h: 0, buf: Vec::new(), dirty: true });
         let mut destroyed = false;
         self.shared.quit.store(false, Ordering::SeqCst);
+        std::thread::Builder::new()
+            .name("drewzer-watchdog".into())
+            .spawn(|| {
+                let mut last = u64::MAX;
+                loop {
+                    std::thread::sleep(Duration::from_millis(1500));
+                    let b = BEAT.load(Ordering::Relaxed);
+                    let st = STAGE.load(Ordering::Relaxed);
+                    // 5 = attesa eventi: normale restare fermi lì
+                    if b == last && st != 5 {
+                        log::warn!("loop fermo nella fase {st}");
+                    }
+                    last = b;
+                }
+            })
+            .ok();
 
         while !destroyed && !self.shared.quit.load(Ordering::SeqCst) {
+            stage(1);
             slint::platform::update_timers_and_animations();
+            stage(2);
 
             // lavori da altri thread (risultati di rete, eventi audio…)
             loop {
@@ -114,6 +141,7 @@ impl Platform for TvPlatform {
             }
 
             // disegno
+            stage(3);
             {
                 let mut s = surf.borrow_mut();
                 if s.nw.is_some() {
@@ -124,6 +152,7 @@ impl Platform for TvPlatform {
                     });
                     if drawn || *dirty {
                         // se la superficie non è pronta riprova al giro successivo
+                        stage(4);
                         *dirty = !nw.as_ref().is_some_and(|nw| blit(nw, buf, w, h));
                     }
                 }
@@ -137,9 +166,12 @@ impl Platform for TvPlatform {
             };
             let timeout = if self.shared.jobs.lock().unwrap().is_empty() { timeout } else { Some(Duration::ZERO) };
 
+            stage(5);
             self.app.poll_events(timeout, |ev| match ev {
                 PollEvent::Main(MainEvent::InitWindow { .. }) | PollEvent::Main(MainEvent::WindowResized { .. }) | PollEvent::Main(MainEvent::ConfigChanged { .. }) => {
+                    stage(7);
                     self.attach(&mut surf.borrow_mut());
+                    stage(5);
                 }
                 PollEvent::Main(MainEvent::RedrawNeeded { .. }) => {
                     surf.borrow_mut().dirty = true;
@@ -148,8 +180,9 @@ impl Platform for TvPlatform {
                     surf.borrow_mut().nw = None;
                 }
                 PollEvent::Main(MainEvent::GainedFocus) => {
-                    self.app.set_window_flags(WindowManagerFlags::KEEP_SCREEN_ON | WindowManagerFlags::FULLSCREEN, WindowManagerFlags::empty());
+                    // NB: niente set_window_flags qui: dentro il callback va in deadlock col thread Java
                     surf.borrow_mut().dirty = true;
+                    stage(5);
                 }
                 PollEvent::Main(MainEvent::Destroy) => destroyed = true,
                 PollEvent::Main(MainEvent::InputAvailable) | PollEvent::Wake | PollEvent::Timeout => {}
@@ -157,6 +190,7 @@ impl Platform for TvPlatform {
             });
 
             // tasti del telecomando
+            stage(6);
             if let Ok(mut it) = self.app.input_events_iter() {
                 while it.next(|e| self.on_input(e)) {}
             }
@@ -198,6 +232,7 @@ impl TvPlatform {
             return InputStatus::Unhandled;
         };
         let rep = pressed && k.repeat_count() > 0;
+        log::info!("tasto {code:?} premuto={pressed} rip={rep}");
         let handled = KEY_HOOK.with(|h| h.borrow().as_ref().map(|f| f(&text, pressed, rep)).unwrap_or(false));
         let is_back = matches!(code, Keycode::Back | Keycode::Escape | Keycode::ButtonB);
         if is_back && pressed && !rep && !handled {

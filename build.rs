@@ -11,6 +11,11 @@ fn main() {
     slint_build::compile_with_config(root, config).expect("Slint UI compilation");
     println!("cargo:rerun-if-changed=translations");
 
+    // Android: oboe (audio di cpal) è C++ e usa libc++ statica, che ha bisogno di libc++abi
+    if android {
+        println!("cargo:rustc-link-lib=c++abi");
+    }
+
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
         let ico = out.join("drewzer.ico");
