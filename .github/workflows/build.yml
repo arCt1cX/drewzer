@@ -50,7 +50,9 @@ jobs:
       - name: Tools
         run: |
           command -v cargo-apk || cargo install cargo-apk --version 0.10.0 --locked
-          sudo apt-get update -qq && sudo apt-get install -y -qq libclang-dev > /dev/null
+          # stesso libclang 18 usato in locale (quello di sistema non digerisce gli header del NDK)
+          python3 -m pip install --quiet --user --break-system-packages libclang==18.1.1
+          echo "LIBCLANG_PATH=$(python3 -c 'import clang, os; print(os.path.join(os.path.dirname(clang.__file__), "native"))')" >> "$GITHUB_ENV"
       - name: Build APK
         run: |
           export ANDROID_HOME="$ANDROID_SDK_ROOT"
