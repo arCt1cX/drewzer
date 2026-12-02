@@ -257,10 +257,56 @@ async function playlist(id) {
   return { id, title, subtitle: sub.replace(/ • /g, " · "), thumb: thumb || tracks[0]?.thumb || "", tracks };
 }
 
+// Elemento di un carosello in formato "riga" (es. "Mix brani", "Artisti più ascoltati").
+function rowCard(m) {
+  const it = listItem(m);
+  if (it.vid) return { ...asTrack(it), kind: "track" };
+  const id = it.browseId;
+  if (!id) return null;
+  const kind = id.startsWith("UC") ? "artist" : id.startsWith("MPRE") ? "album" : "playlist";
+  return { kind, id, title: it.title, subtitle: it.parts.join(" · "), year: yearOf(it.parts.join(" ")), thumb: it.thumb };
+}
+
+// Tutti i caroselli di una pagina (card o righe), come sezioni {title, items}.
+function carousels(data, max = 20) {
+  const out = [];
+  walk(data, (o) => {
+    if (!o.musicCarouselShelfRenderer) return;
+    const c = o.musicCarouselShelfRenderer;
+    const title = runs(c.header?.musicCarouselShelfBasicHeaderRenderer?.title);
+    const items = (c.contents || [])
+      .map((x) => (x.musicTwoRowItemRenderer ? twoRow(x.musicTwoRowItemRenderer) : x.musicResponsiveListItemRenderer ? rowCard(x.musicResponsiveListItemRenderer) : null))
+      .filter((x) => x && x.id)
+      .slice(0, max);
+    if (items.length) out.push({ title, items });
+    return false;
+  });
+  return out;
+}
+
+// Riquadri colorati di mood e generi.
+function tiles(data) {
+  const out = [];
+  walk(data, (o) => {
+    if (!o.gridRenderer) return;
+    const g = o.gridRenderer;
+    const items = (g.items || [])
+      .map((x) => x.musicNavigationButtonRenderer)
+      .filter((b) => b?.clickCommand?.browseEndpoint?.params)
+      .map((b) => ({ title: runs(b.buttonText), params: b.clickCommand.browseEndpoint.params, color: "#" + ((b.solid?.leftStripeColor >>> 0) & 0xffffff).toString(16).padStart(6, "0") }));
+    if (items.length) out.push({ title: runs(g.header?.gridHeaderRenderer?.title), tiles: items });
+    return false;
+  });
+  return out;
+}
+
+// Home come sulla TV: novità, consigli di YouTube Music, classifiche, mood e generi.
 async function home() {
-  const [releases, charts] = await Promise.all([
+  const [releases, feed, charts, moods] = await Promise.all([
     remix("browse", { browseId: "FEmusic_new_releases_albums" }).catch(() => null),
+    remix("browse", { browseId: "FEmusic_home" }).catch(() => null),
     remix("browse", { browseId: "FEmusic_charts", formData: { selectedValues: ["IT"] } }).catch(() => null),
+    remix("browse", { browseId: "FEmusic_moods_and_genres" }).catch(() => null),
   ]);
   const rel = [];
   walk(releases, (o) => {
@@ -271,18 +317,29 @@ async function home() {
       return false;
     }
   });
-  const shelves = [];
-  if (rel.length) shelves.push({ title: "Nuove uscite", items: rel });
-  walk(charts, (o) => {
-    if (o.musicCarouselShelfRenderer) {
-      const c = o.musicCarouselShelfRenderer;
-      const t = runs(c.header?.musicCarouselShelfBasicHeaderRenderer?.title);
-      const items = (c.contents || []).map((x) => x.musicTwoRowItemRenderer && twoRow(x.musicTwoRowItemRenderer)).filter((x) => x && x.id);
-      if (items.length && shelves.length < 5) shelves.push({ title: t, items: items.slice(0, 20) });
-      return false;
-    }
+  const sections = [];
+  if (rel.length) sections.push({ title: "Nuove uscite", items: rel });
+  const seen = new Set(["Nuove uscite"]);
+  for (const s of [...carousels(feed), ...carousels(charts, 30)]) {
+    if (seen.has(s.title)) continue;
+    seen.add(s.title);
+    sections.push(s);
+  }
+  // mood e generi in fondo, come riquadri colorati
+  sections.push(...tiles(moods));
+  return { sections };
+}
+
+async function category(params) {
+  const data = await remix("browse", { browseId: "FEmusic_moods_and_genres_category", params });
+  let title = "";
+  walk(data, (o) => {
+    const h = o.musicHeaderRenderer || o.musicResponsiveHeaderRenderer;
+    if (!h) return;
+    title = runs(h.title);
+    return false;
   });
-  return { shelves };
+  return { title, sections: carousels(data, 30) };
 }
 
 async function radio(id) {
@@ -363,6 +420,7 @@ export default {
         case "/api/artist": return json(await artist(q("id")), 200, 3600);
         case "/api/playlist": return json(await playlist(q("id")), 200, 1800);
         case "/api/home": return json(await home(), 200, 1800);
+        case "/api/category": return json(await category(q("params")), 200, 3600);
         case "/api/radio": return json(await radio(q("v")), 200, 600);
         case "/api/player": return json(await player(q("v")));
         case "/api/stream": return await stream(req, q("v"));

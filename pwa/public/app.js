@@ -116,6 +116,16 @@ function cards(page, key, items) {
     return `<button class="card${c.kind === "artist" ? " round" : ""}" data-c="${key}" data-i="${i}"><img class="cv" loading="lazy" src="${esc(c.thumb)}" alt=""><div class="t1">${esc(c.title)}</div><div class="t2">${esc(t2 || "")}</div></button>`;
   }).join("")}</div>`;
 }
+// sezioni di YouTube Music: caroselli di card oppure riquadri colorati (mood, generi)
+function sections(page, list) {
+  return list.map((s, i) => {
+    if (s.tiles) {
+      page.lists["t" + i] = s.tiles;
+      return sec(s.title) + `<div class="tiles">${s.tiles.map((t, j) => `<button class="tile" data-tile="t${i}" data-i="${j}" style="--tc:${esc(t.color)}"><span>${esc(t.title)}</span></button>`).join("")}</div>`;
+    }
+    return sec(s.title) + cards(page, "r" + i, s.items);
+  }).join("");
+}
 const spinner = () => `<div class="spin"></div>`;
 const emptyBox = (icon, title, text) => `<div class="empty">${ic(icon)}<b>${esc(title)}</b>${esc(text)}</div>`;
 const sec = (title, action) => `<div class="sec"><h2>${esc(title)}</h2>${action ? `<button data-sec="${action[1]}">${esc(action[0])}</button>` : ""}</div>`;
@@ -160,9 +170,9 @@ const nav = {
   _open(name, params, anim) {
     const def = PAGES[name];
     const el = document.createElement("div");
-    el.className = "page " + anim;
+    el.className = "page p-" + name + " " + anim;
     const page = { name, params, el, lists: {}, title: def.title?.(params) || "" };
-    el.addEventListener("scroll", () => $("#nav").classList.toggle("solid", el.scrollTop > 40), { passive: true });
+    el.addEventListener("scroll", () => { $("#nav").classList.toggle("solid", el.scrollTop > 40); if (name === "home") $("#statusFade").classList.toggle("on", el.scrollTop > 10); }, { passive: true });
     el.addEventListener("click", (e) => onPageClick(e, page));
     $("#pages").appendChild(el);
     const prev = this.stack[this.stack.length - 1];
@@ -184,6 +194,8 @@ const nav = {
     $("#navTitle").textContent = top?.title || "";
     $("#nav").classList.toggle("solid", (top?.el.scrollTop || 0) > 40);
     $("#navRight").style.visibility = top?.name === "search" ? "hidden" : "visible";
+    $("#nav").classList.toggle("hidden", top?.name === "home");
+    $("#statusFade").classList.toggle("on", top?.name === "home" && top.el.scrollTop > 10);
     drawerMark();
   },
 };
@@ -224,6 +236,8 @@ function onPageClick(e, page) {
   if (more) { e.stopPropagation(); const l = page.lists[more.dataset.more]; trackSheet(l[+more.dataset.i], { page, key: more.dataset.more, index: +more.dataset.i }); return; }
   const row = e.target.closest(".row[data-l]");
   if (row) { const l = page.lists[row.dataset.l]; const i = +row.dataset.i; const t = l[i]; if (t.kind && t.kind !== "track") return openCard(t, l); player.play(l, i); return; }
+  const tile = e.target.closest("[data-tile]");
+  if (tile) { const t = page.lists[tile.dataset.tile][+tile.dataset.i]; nav.push("category", { params: t.params, title: t.title, color: t.color }); return; }
   const card = e.target.closest("[data-c]");
   if (card) { const l = page.lists[card.dataset.c]; openCard(l[+card.dataset.i], l); return; }
   const act = e.target.closest("[data-act]");
@@ -298,18 +312,18 @@ PAGES.home = {
     const mixes = mixDefs();
     const libCards = [{ kind: "liked" }, ...lib.playlists.map((p) => ({ kind: "local", id: p.id, title: p.name, subtitle: `${p.tracks.length} brani`, thumb: p.tracks[0]?.thumb || "" })), { kind: "new" }];
     const recent = lib.recent.slice(0, 20).map((t) => ({ ...t, kind: "track" }));
-    let h = `<div class="lt">${greet()}</div>`;
+    let h = `<div class="homeBar"><button class="nb" data-act="menu" aria-label="Menu">${ic("menu")}</button><button class="nb" data-act="search" aria-label="Cerca">${ic("search")}</button></div><div class="lt">${greet()}</div>`;
     if (!lib.recent.length && !lib.likes.length) h += `<div class="lsub">Cerca un brano per iniziare: tocca la lente in alto.</div>`;
     if (mixes.length) h += sec("I tuoi mix") + cards(page, "mix", mixes);
     if (recent.length) h += sec("Ascoltati di recente", ["Vedi tutti", "recent"]) + cards(page, "recent", recent);
     h += sec("La tua libreria", ["Apri", "library"]) + cards(page, "lib", libCards);
     h += `<div id="homeRemote">${spinner()}</div>`;
     page.el.innerHTML = h;
-    page.actions = { recent: () => nav.push("recent"), library: () => nav.push("library") };
+    page.actions = { recent: () => nav.push("recent"), library: () => nav.push("library"), menu: () => openDrawer(), search: () => nav.push("search") };
     api("home", 1800e3).then((d) => {
       const box = $("#homeRemote", page.el);
       if (!box) return;
-      box.innerHTML = (d.shelves || []).map((s, i) => sec(s.title) + cards(page, "r" + i, s.items)).join("");
+      box.innerHTML = sections(page, d.sections || []);
     }).catch(() => { const box = $("#homeRemote", page.el); if (box) box.innerHTML = ""; });
   },
 };
@@ -378,6 +392,17 @@ function stdActions(page, getList) {
     shuffle: () => { const l = getList(); if (l.length) player.playShuffled(l); },
   };
 }
+
+PAGES.category = {
+  title: (p) => p.title,
+  async render(page) {
+    page.el.innerHTML = `<div class="catHero" style="--tc:${esc(page.params.color)}"><h1>${esc(page.params.title)}</h1></div>${spinner()}`;
+    try {
+      const d = await api("category?params=" + encodeURIComponent(page.params.params), 3600e3);
+      page.el.innerHTML = `<div class="catHero" style="--tc:${esc(page.params.color)}"><h1>${esc(d.title || page.params.title)}</h1></div>` + sections(page, d.sections);
+    } catch (e) { page.el.innerHTML += emptyBox("queue", "Categoria non disponibile", String(e.message || e)); }
+  },
+};
 
 PAGES.album = {
   title: (p) => p.title || "Album",
@@ -658,29 +683,48 @@ const player = {
     const keys = Object.keys(lib.plays); if (keys.length > 400) delete lib.plays[keys.sort((a, b) => lib.plays[a].n - lib.plays[b].n)[0]];
     save("plays");
     this.ui(); this.loadLyrics(t); this.media();
-    au.dataset.fb = "";
+    this.via = "";
     try {
-      const url = lib.settings.proxy ? "/api/stream?v=" + t.id : await resolve(t.id);
-      if (gen !== this.gen) return;
-      au.src = url;
-      au.dataset.fb = lib.settings.proxy ? "1" : "";
-      await au.play().catch(() => {});
+      if (lib.settings.proxy) this.load("/api/stream?v=" + t.id, "proxy", gen);
+      else {
+        const url = await resolve(t.id);
+        if (gen !== this.gen) return;
+        this.load(url, "direct", gen);
+      }
     } catch (e) {
-      if (gen === this.gen) this.fallback(t, gen);
+      if (gen === this.gen) this.fallback(gen);
     }
     this.maybeRadio(false);
     this.prefetch();
   },
-  fallback(t, gen = this.gen) {
-    if (au.dataset.fb === "1") {
-      toast("Non riesco a riprodurre «" + t.title + "»");
-      setTimeout(() => { if (gen === this.gen) this.next(true); }, 1200);
+  // carica una sorgente e si ricorda quale: gli errori di sorgenti vecchie vengono ignorati
+  load(url, via, gen) {
+    this.via = via;
+    au.src = url;
+    this.src = au.src;
+    this.srcGen = gen;
+    au.play().catch(() => {});
+  },
+  // link diretto fallito → riprova passando da Cloudflare → se fallisce anche così, brano successivo
+  fallback(gen = this.gen) {
+    const t = this.cur();
+    if (!t || gen !== this.gen) return;
+    if (this.via !== "proxy") {
+      urlCache.delete(t.id);
+      this.load("/api/stream?v=" + t.id, "proxy", gen);
       return;
     }
-    au.dataset.fb = "1";
-    urlCache.delete(t.id);
-    au.src = "/api/stream?v=" + t.id;
-    au.play().catch(() => {});
+    // troppi errori di fila: è la rete, non i brani. Fermati invece di saltare all'infinito.
+    this.fails = (this.fails || 0) + 1;
+    if (this.fails >= 3) {
+      this.fails = 0;
+      au.pause();
+      toast("Problema di connessione: tocca ▶ per riprovare");
+      this.retryOnPlay = true;
+      return;
+    }
+    toast("Non riesco a riprodurre «" + t.title + "»");
+    setTimeout(() => { if (gen === this.gen) this.next(true); }, 1200);
   },
   prefetch() {
     const n = this.queue[this.pos + 1];
@@ -718,7 +762,11 @@ const player = {
       } else if (force) toast("Fine della coda");
     } catch { if (force) toast("Fine della coda"); }
   },
-  toggle() { if (!this.cur()) return; au.paused ? au.play() : au.pause(); },
+  toggle() {
+    if (!this.cur()) return;
+    if (au.paused && this.retryOnPlay) { this.retryOnPlay = false; urlCache.clear(); this.start(); return; }
+    au.paused ? au.play() : au.pause();
+  },
   setEnd(m) { lib.settings.endMode = m; save("settings"); this.ui(); toast({ restart: "A fine coda: ricomincia", similar: "A fine coda: brani simili", stop: "A fine coda: fermati" }[m]); if (m === "similar") this.maybeRadio(false); },
 
   // ---- interfaccia
@@ -833,7 +881,9 @@ const player = {
     if (!t) return;
     navigator.mediaSession.metadata = new MediaMetadata({ title: t.title, artist: t.artist, album: t.album || "Drewzer", artwork: t.thumb ? [{ src: t.thumb, sizes: "544x544", type: "image/jpeg" }] : [] });
     const h = (a, f) => { try { navigator.mediaSession.setActionHandler(a, f); } catch {} };
-    h("play", () => au.play()); h("pause", () => au.pause());
+    h("play", () => this.toggle()); h("pause", () => au.pause());
+    // iOS mostra ±10 s se esistono i gestori di "seek": li togliamo, così compaiono ⏮ ⏭
+    h("seekbackward", null); h("seekforward", null);
     h("nexttrack", () => this.next()); h("previoustrack", () => this.prev());
     h("seekto", (d) => { au.currentTime = d.seekTime; });
   },
@@ -843,7 +893,12 @@ const player = {
 au.addEventListener("play", () => { player.ui(); if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "playing"; });
 au.addEventListener("pause", () => { player.ui(); if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused"; });
 au.addEventListener("ended", () => player.next(true));
-au.addEventListener("error", () => { const t = player.cur(); if (t && au.getAttribute("src")) player.fallback(t); });
+au.addEventListener("error", () => {
+  // solo errori della sorgente attuale (non di quelle appena sostituite)
+  if (!player.cur() || !player.src || au.src !== player.src) return;
+  player.fallback(player.srcGen);
+});
+au.addEventListener("playing", () => { player.fails = 0; player.retryOnPlay = false; player.media(); });
 au.addEventListener("loadedmetadata", () => player.ui());
 let seeking = false;
 au.addEventListener("timeupdate", () => {
