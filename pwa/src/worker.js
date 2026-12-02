@@ -106,8 +106,23 @@ function twoRow(r) {
 // ------------------------------------------------------------------ InnerTube
 
 let visitorCache = { v: "", t: 0 };
+const CKEY = (k) => new Request("https://cache.drewzer.internal/" + k);
+// Memoria dell'istanza (sempre disponibile) + cache di Cloudflare (attiva sui domini propri, non su workers.dev).
+const MEM = new Map();
+async function cacheGet(k) {
+  const m = MEM.get(k);
+  if (m) { if (m.exp > Date.now()) return m.v; MEM.delete(k); }
+  try { const r = await caches.default.match(CKEY(k)); return r ? await r.json() : null; } catch { return null; }
+}
+async function cachePut(k, v, ttl) {
+  MEM.set(k, { v, exp: Date.now() + ttl * 1000 });
+  if (MEM.size > 500) MEM.delete(MEM.keys().next().value);
+  try { await caches.default.put(CKEY(k), new Response(JSON.stringify(v), { headers: { "content-type": "application/json", "cache-control": `max-age=${Math.max(1, Math.floor(ttl))}` } })); } catch {}
+}
 async function visitor() {
   if (visitorCache.v && Date.now() - visitorCache.t < 6 * 3600e3) return visitorCache.v;
+  const shared = await cacheGet("visitor");
+  if (shared?.v) { visitorCache = { v: shared.v, t: Date.now() }; return shared.v; }
   const r = await fetch("https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false", {
     method: "POST",
     headers: { "User-Agent": VOS.ua, "X-Goog-Api-Format-Version": "2", "content-type": "application/json" },
@@ -115,6 +130,7 @@ async function visitor() {
   });
   const v = (await r.json())?.responseContext?.visitorData || "";
   visitorCache = { v, t: Date.now() };
+  if (v) await cachePut("visitor", { v }, 6 * 3600);
   return v;
 }
 
@@ -128,7 +144,7 @@ async function player(id) {
     });
     const p = await r.json();
     const status = p?.playabilityStatus?.status || `HTTP ${r.status}`;
-    if (status !== "OK" && attempt === 0) {
+    if (status !== "OK" && status !== "LOGIN_REQUIRED" && attempt === 0) {
       visitorCache = { v: "", t: 0 };
       continue;
     }
@@ -138,6 +154,23 @@ async function player(id) {
     const exact = Number(fmts[0]?.approxDurationMs || 0) / 1000;
     return { status, reason: p?.playabilityStatus?.reason || "", url: fmts[0]?.url || "", duration: exact || Number(p?.videoDetails?.lengthSeconds || 0) };
   }
+}
+
+// Link audio riusati finché sono validi; dopo un blocco, una breve pausa senza disturbare YouTube.
+async function playerCached(id) {
+  const hit = await cacheGet("player/" + id);
+  if (hit) return hit;
+  const blocked = await cacheGet("blocked");
+  if (blocked) return { status: "LOGIN_REQUIRED", reason: "attesa dopo un blocco", url: "", duration: 0, wait: true };
+  const p = await player(id);
+  if (p?.url) {
+    const exp = Number(new URL(p.url).searchParams.get("expire") || 0);
+    const ttl = exp ? exp - Date.now() / 1000 - 15 * 60 : 3 * 3600;
+    if (ttl > 60) await cachePut("player/" + id, p, ttl);
+  } else if (p?.status === "LOGIN_REQUIRED") {
+    await cachePut("blocked", { t: Date.now() }, 20);
+  }
+  return p;
 }
 
 const FILTERS = {
@@ -384,7 +417,7 @@ async function lyrics(artistName, title, dur) {
 }
 
 async function stream(req, id) {
-  const p = await player(id);
+  const p = await playerCached(id);
   if (!p?.url) return json({ error: p?.reason || p?.status || "non disponibile" }, 502);
   const up = await fetch(p.url, { headers: { "User-Agent": VOS.ua, Range: req.headers.get("range") || "bytes=0-" } });
   const h = new Headers(cors);
@@ -424,7 +457,7 @@ export default {
         case "/api/home": return json(await home(), 200, 1800);
         case "/api/category": return json(await category(q("params")), 200, 3600);
         case "/api/radio": return json(await radio(q("v")), 200, 600);
-        case "/api/player": return json(await player(q("v")));
+        case "/api/player": return json(await playerCached(q("v")));
         case "/api/stream": return await stream(req, q("v"));
         case "/api/img": return await img(q("u"));
         case "/api/lyrics": return json(await lyrics(q("artist"), q("title"), +q("dur") || 0), 200, 86400);

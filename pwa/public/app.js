@@ -554,7 +554,7 @@ PAGES.settings = {
         <button class="gi" data-act="clearRecent"><b>Svuota «Ascoltati di recente»</b></button>
         <button class="gi red" data-act="reset"><b>Cancella tutta la libreria</b></button>
       </div>
-      <div class="about">Drewzer per iPhone · 0.3.1<br>Libreria salvata solo su questo telefono.<br>Per installarla: Condividi → «Aggiungi alla schermata Home».</div>`;
+      <div class="about">Drewzer per iPhone · 0.3.2<br>Libreria salvata solo su questo telefono.<br>Per installarla: Condividi → «Aggiungi alla schermata Home».</div>`;
     page.actions = {
       accent: (el) => { s.accent = +el.dataset.i; save("settings"); applyAccent(); this.render(page); },
       end: () => sheet([["restart", "Ricomincia"], ["similar", "Brani simili"], ["stop", "Fermati"]].map(([k, l]) => ({ label: (s.endMode === k ? "✓  " : "") + l, fn: () => { player.setEnd(k); this.render(page); } })), { title: "Quando la coda finisce" }),
@@ -648,10 +648,24 @@ function toggleLike(t) {
 }
 
 // ------------------------------------------------------------------ player
-const urlCache = new Map(); // id -> { url, t }
+// Link audio salvati sul telefono (anche chiudendo l'app) finché YouTube li considera validi:
+// meno richieste a YouTube = meno blocchi.
+const urlCache = {
+  m: DB.get("urls", {}),
+  get(id) { const e = this.m[id]; return e && e.exp * 1000 - Date.now() > 10 * 60e3 ? e : null; },
+  set(id, e) {
+    this.m[id] = e;
+    const now = Date.now() / 1000;
+    for (const k of Object.keys(this.m)) if (this.m[k].exp < now) delete this.m[k];
+    const ks = Object.keys(this.m); if (ks.length > 150) for (const k of ks.slice(0, ks.length - 150)) delete this.m[k];
+    DB.set("urls", this.m);
+  },
+  delete(id) { delete this.m[id]; DB.set("urls", this.m); },
+  clear() { this.m = {}; DB.set("urls", this.m); },
+};
 async function resolve(id) {
   const c = urlCache.get(id);
-  if (c && Date.now() - c.t < 3 * 3600e3) return c;
+  if (c) return c;
   const j = await (await fetch("/api/player?v=" + id)).json();
   if (!j.url) {
     const err = new Error(j.reason || j.status || "non disponibile");
@@ -659,7 +673,8 @@ async function resolve(id) {
     err.blocked = j.status === "LOGIN_REQUIRED";
     throw err;
   }
-  const e = { url: j.url, dur: j.duration || 0, t: Date.now() };
+  const exp = Number(new URL(j.url).searchParams.get("expire") || 0) || Date.now() / 1000 + 3 * 3600;
+  const e = { url: j.url, dur: j.duration || 0, exp };
   urlCache.set(id, e);
   return e;
 }
@@ -705,7 +720,7 @@ const player = {
       if (e.blocked) {
         // inutile saltare: falliscono tutti i brani finché il blocco non passa.
         // Riprova da solo lo stesso brano, aspettando sempre un po' di più (circa 2 minuti in tutto).
-        const waits = [4, 8, 15, 25, 35, 45];
+        const waits = [10, 20, 30, 45, 60, 60];
         const n = this.blockedTries || 0;
         au.pause();
         this.ui();
@@ -725,7 +740,6 @@ const player = {
       this.fallback(gen);
     }
     this.maybeRadio(false);
-    this.prefetch();
   },
   // carica una sorgente e si ricorda quale: gli errori di sorgenti vecchie vengono ignorati
   load(url, via, gen) {
