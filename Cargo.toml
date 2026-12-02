@@ -2,24 +2,28 @@
 name = "drewzer"
 version = "0.2.0"
 edition = "2024"
-description = "Drewzer - a lightweight, native YouTube Music player for Windows"
+description = "Drewzer - a lightweight, native YouTube Music player for Windows and Google TV"
 license = "GPL-3.0-only"
 build = "build.rs"
 
+[lib]
+name = "drewzer"
+path = "src/lib.rs"
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name = "drewzer"
+path = "src/main.rs"
+
 [dependencies]
-slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "software-renderer-systemfonts", "system-tray", "accessibility", "raw-window-handle-06", "unstable-winit-030"] }
-raw-window-handle = "0.6"
 ringbuf = "0.4"
-rustypipe = "0.11"
 symphonia = { version = "0.5", default-features = false, features = ["aac", "isomp4"] }
 cpal = "0.15"
 rubato = "0.16"
 rusqlite = { version = "0.37", features = ["bundled"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
-reqwest = { version = "0.12", features = ["stream"] }
 futures-util = "0.3"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
-directories = "6"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 anyhow = "1"
@@ -27,13 +31,74 @@ parking_lot = "0.12"
 crossbeam-channel = "0.5"
 log = "0.4"
 
+# --- Windows (desktop) ---
+[target.'cfg(not(target_os = "android"))'.dependencies]
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "software-renderer-systemfonts", "system-tray", "accessibility", "raw-window-handle-06", "unstable-winit-030"] }
+raw-window-handle = "0.6"
+rustypipe = "0.11"
+reqwest = { version = "0.12", features = ["stream"] }
+directories = "6"
+
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = ["Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_Foundation", "Win32_Graphics_Dwm", "Win32_System_SystemInformation", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_Globalization", "Foundation", "Media", "Media_Playback", "Storage_Streams"] }
+
+# --- Android / Google TV ---
+[target.'cfg(target_os = "android")'.dependencies]
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "renderer-software", "software-renderer-systemfonts"] }
+android-activity = { version = "0.6", features = ["native-activity"] }
+libc = "0.2"
+# icone SVG del .slint (sul PC le attiva già il backend winit)
+i-slint-core = { version = "=1.19.1", features = ["image-decoders", "svg"] }
+# quickjs (usato da rustypipe) non ha binding pronti per Android: li genera bindgen
+rquickjs = { version = "0.9", features = ["bindgen"] }
+rustypipe = { version = "0.11", default-features = false, features = ["rustls-tls-webpki-roots"] }
+reqwest = { version = "0.12", default-features = false, features = ["stream", "rustls-tls-webpki-roots"] }
+android_logger = "0.14"
 
 [build-dependencies]
 slint-build = "1.19"
 embed-resource = "3"
 image = { version = "0.25", default-features = false, features = ["png"] }
+
+[package.metadata.android]
+package = "com.drewzer.tv"
+apk_name = "Drewzer"
+build_targets = ["aarch64-linux-android", "armv7-linux-androideabi"]
+resources = "android/res"
+
+[package.metadata.android.sdk]
+min_sdk_version = 26
+target_sdk_version = 35
+
+[package.metadata.android.application]
+label = "Drewzer"
+icon = "@mipmap/ic_launcher"
+banner = "@drawable/banner"
+theme = "@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen"
+extract_native_libs = true
+
+[package.metadata.android.application.activity]
+orientation = "landscape"
+config_changes = "orientation|keyboardHidden|keyboard|navigation|screenSize|screenLayout|uiMode"
+launch_mode = "singleTask"
+
+[[package.metadata.android.application.activity.intent_filter]]
+actions = ["android.intent.action.MAIN"]
+categories = ["android.intent.category.LAUNCHER", "android.intent.category.LEANBACK_LAUNCHER"]
+
+[[package.metadata.android.uses_feature]]
+name = "android.software.leanback"
+required = false
+
+[[package.metadata.android.uses_feature]]
+name = "android.hardware.touchscreen"
+required = false
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.INTERNET"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.WAKE_LOCK"
 
 [profile.release]
 opt-level = 3

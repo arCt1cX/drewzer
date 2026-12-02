@@ -188,7 +188,8 @@ pub struct State {
     duration: f64,
     pending: Option<Pending>,
     prefetch: Option<(String, Arc<StreamBuf>)>,
-    cur_buf: Option<Arc<StreamBuf>>,
+    /// Buffer di rete passati al motore dall'ultimo cambio brano.
+    cur_buf: Vec<Arc<StreamBuf>>,
     errors_in_row: u32,
     np_color: u32,
     waveform: Vec<f32>,
@@ -386,7 +387,7 @@ impl Ctl {
             duration: 0.0,
             pending: None,
             prefetch: None,
-            cur_buf: None,
+            cur_buf: Vec::new(),
             errors_in_row: 0,
             np_color: 0x6B3FA0,
             waveform: vec![],
@@ -696,7 +697,7 @@ impl Ctl {
                 if let Some(w) = ww.upgrade() {
                     let m = !w.window().is_maximized();
                     w.window().set_maximized(m);
-                    w.set_maximized(m);
+                    w.set_is_max(m);
                 }
             });
             let me = Rc::downgrade(self);
@@ -2251,7 +2252,9 @@ impl Ctl {
             st.duration = t.duration as f64;
             st.waveform.clear();
             st.lyric_index = -1;
-            if let Some(b) = st.cur_buf.take() {
+            // ferma tutti i download dati al motore (anche il brano gapless in attesa):
+            // un buffer abbandonato non deve mai tenere bloccato il motore
+            for b in st.cur_buf.drain(..) {
                 b.cancel();
             }
             st.playing = autoplay;
@@ -2290,12 +2293,17 @@ impl Ctl {
         let pre = {
             let mut st = self.st.borrow_mut();
             match &st.prefetch {
-                Some((id, _)) if id == &t.id => st.prefetch.take().map(|x| x.1),
+                // il segnaposto (già annullato) vuol dire "prefetch in corso": non usarlo
+                Some((id, b)) if id == &t.id && !b.is_cancelled() => st.prefetch.take().map(|x| x.1),
+                Some((id, _)) if id == &t.id => {
+                    st.prefetch = None;
+                    None
+                }
                 _ => None,
             }
         };
         if let Some(buf) = pre {
-            self.st.borrow_mut().cur_buf = Some(buf.clone());
+            self.st.borrow_mut().cur_buf.push(buf.clone());
             self.eng.load(key, Source::Stream(buf.clone()), start, gapless);
             self.watch_buffer(t.id.clone(), buf);
             return;
@@ -2322,9 +2330,7 @@ impl Ctl {
                                 st.duration = info.duration as f64;
                             }
                         }
-                        if c.st.borrow().cur_key == key {
-                            c.st.borrow_mut().cur_buf = Some(buf.clone());
-                        }
+                        c.st.borrow_mut().cur_buf.push(buf.clone());
                         c.eng.load(key, Source::Stream(buf.clone()), start, gapless);
                         c.watch_buffer(t.id.clone(), buf);
                     });
@@ -3048,8 +3054,8 @@ impl Ctl {
         };
         if let Some(w) = self.win.borrow().as_ref() {
             let m = w.window().is_maximized();
-            if w.get_maximized() != m {
-                w.set_maximized(m);
+            if w.get_is_max() != m {
+                w.set_is_max(m);
             }
         }
         if self.win.borrow().is_some() {

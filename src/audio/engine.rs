@@ -421,8 +421,11 @@ impl Track {
                 self.flush_resampler(out);
                 return Step::Eof;
             }
-            Err(SymError::IoError(e)) if e.kind() == std::io::ErrorKind::Interrupted => {
+            Err(SymError::IoError(e)) if matches!(e.kind(), std::io::ErrorKind::Interrupted | std::io::ErrorKind::ConnectionAborted) => {
                 return Step::Err("annullato".into());
+            }
+            Err(SymError::IoError(e)) if e.kind() == std::io::ErrorKind::TimedOut => {
+                return Step::Err(e.to_string());
             }
             Err(SymError::ResetRequired) => {
                 self.decoder.reset();

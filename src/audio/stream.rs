@@ -8,6 +8,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+/// Dopo quanto tempo senza nuovi dati una lettura rinuncia.
+const STALL_TIMEOUT: Duration = Duration::from_secs(20);
+
 pub struct StreamBuf {
     inner: Mutex<Inner>,
     cv: Condvar,
@@ -108,11 +111,21 @@ impl Read for StreamReader {
             return Ok(0);
         }
         let mut g = self.buf.inner.lock();
+        // download fermo da troppo: errore invece di bloccare il motore audio per sempre
+        let mut last_have = g.data.len() as u64;
+        let mut stalled_since = std::time::Instant::now();
         loop {
             if self.buf.cancelled.load(Ordering::SeqCst) {
-                return Err(io::Error::new(io::ErrorKind::Interrupted, "annullato"));
+                // NON `Interrupted`: std e symphonia riproverebbero all'infinito
+                return Err(io::Error::new(io::ErrorKind::ConnectionAborted, "annullato"));
             }
             let have = g.data.len() as u64;
+            if have != last_have {
+                last_have = have;
+                stalled_since = std::time::Instant::now();
+            } else if stalled_since.elapsed() > STALL_TIMEOUT {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "download bloccato"));
+            }
             if self.pos < have {
                 let n = ((have - self.pos) as usize).min(out.len());
                 let start = self.pos as usize;

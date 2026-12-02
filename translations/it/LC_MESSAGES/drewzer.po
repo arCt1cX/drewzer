@@ -246,3 +246,130 @@ msgstr "Testo: {}"
 msgid "Save as playlist"
 msgstr "Salva come playlist"
 
+
+# --- TV ---
+msgid "play"
+msgstr "riproduci"
+
+msgid "Hold OK"
+msgstr "Tieni premuto OK"
+
+msgid "more options"
+msgstr "altre opzioni"
+
+msgid "side menu and remote guide"
+msgstr "menu laterale e guida al telecomando"
+
+msgid "Space"
+msgstr "Spazio"
+
+msgid "Delete"
+msgstr "Cancella"
+
+msgid "queue"
+msgstr "coda"
+
+msgid "controls"
+msgstr "controlli"
+
+msgid "10 s · twice: change song"
+msgstr "10 s · due volte: cambia brano"
+
+msgid "move"
+msgstr "sposta"
+
+msgid "close"
+msgstr "chiudi"
+
+msgid "confirm"
+msgstr "conferma"
+
+msgid "choose"
+msgstr "scegli"
+
+msgid "back"
+msgstr "indietro"
+
+msgid "Remote control"
+msgstr "Telecomando"
+
+msgid "In the player"
+msgstr "Nel player"
+
+msgid "Play / pause"
+msgstr "Riproduci / pausa"
+
+msgid "Back / forward 10 seconds"
+msgstr "Indietro / avanti di 10 secondi"
+
+msgid "Next song (press twice quickly)"
+msgstr "Brano successivo (premi due volte veloce)"
+
+msgid "Previous song"
+msgstr "Brano precedente"
+
+msgid "Hold ▶"
+msgstr "Tieni premuto ▶"
+
+msgid "Fast forward"
+msgstr "Avanti veloce"
+
+msgid "Heart: add to Favorites"
+msgstr "Cuore: aggiungi ai Preferiti"
+
+msgid "Queue (hold OK on a song to move it)"
+msgstr "Coda (tieni premuto OK su un brano per spostarlo)"
+
+msgid "Shuffle, repeat, when the queue ends"
+msgstr "Casuale, ripeti, quando la coda finisce"
+
+msgid "Back"
+msgstr "Indietro"
+
+msgid "Home, the music keeps playing"
+msgstr "Home, la musica continua"
+
+msgid "In lists"
+msgstr "Negli elenchi"
+
+msgid "Arrows"
+msgstr "Frecce"
+
+msgid "Move between covers and rows"
+msgstr "Muoviti tra copertine e righe"
+
+msgid "Menu: play next, add to playlist, radio"
+msgstr "Menu: riproduci dopo, aggiungi a playlist, radio"
+
+msgid "◀ at row start"
+msgstr "◀ a inizio riga"
+
+msgid "Side menu"
+msgstr "Menu laterale"
+
+msgid "Up; on Home opens the player"
+msgstr "Su; dalla Home apre il player"
+
+msgid "30 s idle"
+msgstr "30 s senza tasti"
+
+msgid "Ambient mode with big lyrics"
+msgstr "Modalità Ambient con testo grande"
+
+msgid "This guide (also the Menu key)"
+msgstr "Questa guida (anche il tasto Menu)"
+
+msgid "Press OK or Back to close"
+msgstr "Premi OK o Indietro per chiudere"
+
+msgid "Search"
+msgstr "Cerca"
+
+msgid "Home"
+msgstr "Home"
+
+msgid "Now playing"
+msgstr "In riproduzione"
+
+msgid "Remote guide"
+msgstr "Guida al telecomando"

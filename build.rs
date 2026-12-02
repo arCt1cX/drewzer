@@ -6,7 +6,9 @@ fn main() {
         .with_style("fluent-dark".into())
         .with_bundled_translations("translations")
         .with_default_translation_context(slint_build::DefaultTranslationContext::None);
-    slint_build::compile_with_config("ui/app.slint", config).expect("Slint UI compilation");
+    let android = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android");
+    let root = if android { "ui/android.slint" } else { "ui/main.slint" };
+    slint_build::compile_with_config(root, config).expect("Slint UI compilation");
     println!("cargo:rerun-if-changed=translations");
 
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {

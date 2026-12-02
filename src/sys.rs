@@ -64,8 +64,20 @@ pub fn mixer_session() -> Option<(f32, bool, f32)> {
     None
 }
 
-/// (lingua, paese) di Windows, es. ("it", "IT"). Default ("en", "US").
+static LOCALE: std::sync::OnceLock<(String, String)> = std::sync::OnceLock::new();
+
+/// Imposta la lingua del sistema (Android la legge dalla configurazione dell'attività).
+pub fn set_locale(lang: Option<String>, country: Option<String>) {
+    let lang = lang.filter(|l| l.len() == 2).unwrap_or_else(|| "en".into()).to_lowercase();
+    let country = country.filter(|c| c.len() == 2).unwrap_or_else(|| "US".into()).to_uppercase();
+    let _ = LOCALE.set((lang, country));
+}
+
+/// (lingua, paese) di sistema, es. ("it", "IT"). Default ("en", "US").
 pub fn system_locale() -> (String, String) {
+    if let Some(l) = LOCALE.get() {
+        return l.clone();
+    }
     #[cfg(windows)]
     unsafe {
         let mut buf = [0u16; 85];
@@ -87,11 +99,20 @@ pub fn local_hour() -> u32 {
         let t = windows::Win32::System::SystemInformation::GetLocalTime();
         return t.wHour as u32;
     }
+    #[cfg(target_os = "android")]
+    unsafe {
+        let now = libc::time(std::ptr::null_mut());
+        let mut tm: libc::tm = std::mem::zeroed();
+        if !libc::localtime_r(&now, &mut tm).is_null() {
+            return tm.tm_hour as u32;
+        }
+    }
     #[allow(unreachable_code)]
     12
 }
 
 /// Barra del titolo scura con il colore di sfondo dell'app (Windows 11).
+#[allow(unused_variables)]
 pub fn style_titlebar(window: &slint::Window) {
     #[cfg(windows)]
     {
@@ -154,6 +175,15 @@ pub fn listen_instances(on_show: impl Fn() + Send + 'static) {
 
 /// Icona dell'app disegnata via codice (niente file esterni): quadrato viola con barre.
 pub fn logo_pixels(size: u32) -> slint::SharedPixelBuffer<slint::Rgba8Pixel> {
+    logo_pixels_colored(size, (185.0, 140.0, 255.0), (122.0, 63.0, 242.0))
+}
+
+/// Variante verde (versione TV).
+pub fn logo_pixels_green(size: u32) -> slint::SharedPixelBuffer<slint::Rgba8Pixel> {
+    logo_pixels_colored(size, (134.0, 239.0, 172.0), (34.0, 197.0, 94.0))
+}
+
+fn logo_pixels_colored(size: u32, c0: (f32, f32, f32), c1: (f32, f32, f32)) -> slint::SharedPixelBuffer<slint::Rgba8Pixel> {
     let mut buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(size, size);
     let s = size as f32;
     let px = buf.make_mut_slice();
@@ -174,8 +204,8 @@ pub fn logo_pixels(size: u32) -> slint::SharedPixelBuffer<slint::Rgba8Pixel> {
             }
             // gradiente viola
             let t = (fx + fy) / (2.0 * s);
-            let (r0, g0, b0) = (185.0, 140.0, 255.0);
-            let (r1, g1, b1) = (122.0, 63.0, 242.0);
+            let (r0, g0, b0) = c0;
+            let (r1, g1, b1) = c1;
             let mut r = r0 + (r1 - r0) * t;
             let mut g = g0 + (g1 - g0) * t;
             let mut b = b0 + (b1 - b0) * t;

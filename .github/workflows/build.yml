@@ -1,0 +1,88 @@
+name: build
+
+on:
+  push:
+    branches: [main, tv]
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      # niente vcruntime140.dll da installare
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-msvc
+      - name: Build
+        run: cargo build --release --target x86_64-pc-windows-msvc --bin drewzer
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item target/x86_64-pc-windows-msvc/release/drewzer.exe out/Drewzer.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Drewzer-windows
+          path: out/Drewzer.exe
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android
+          cache-directories: ~/.cargo/bin
+      - name: Tools
+        run: |
+          command -v cargo-apk || cargo install cargo-apk --version 0.10.0 --locked
+          sudo apt-get update -qq && sudo apt-get install -y -qq libclang-dev > /dev/null
+      - name: Build APK
+        run: |
+          export ANDROID_HOME="$ANDROID_SDK_ROOT"
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          export ANDROID_NDK_ROOT="$NDK" ANDROID_NDK="$NDK" ANDROID_NDK_HOME="$NDK"
+          LLVM="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
+          CLANG_INC=$(ls -d "$LLVM"/lib/clang/*/include | head -n1)
+          export BINDGEN_EXTRA_CLANG_ARGS="--sysroot=$LLVM/sysroot -isystem $CLANG_INC"
+          echo "NDK: $NDK"
+          # firma: sempre la stessa chiave, altrimenti la TV rifiuta gli aggiornamenti
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/drewzer-tv.jks"
+            export CARGO_APK_RELEASE_KEYSTORE="$RUNNER_TEMP/drewzer-tv.jks"
+            export CARGO_APK_RELEASE_KEYSTORE_PASSWORD="$KS_PASS"
+          else
+            echo "::warning::secret DREWZER_TV_KEYSTORE mancante: APK firmato con chiave temporanea"
+            mkdir -p ~/.android
+            keytool -genkeypair -keystore "$RUNNER_TEMP/tmp.jks" -alias tmp -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass android -keypass android -dname "CN=tmp" -noprompt
+            export CARGO_APK_RELEASE_KEYSTORE="$RUNNER_TEMP/tmp.jks"
+            export CARGO_APK_RELEASE_KEYSTORE_PASSWORD="android"
+          fi
+          cargo apk build --lib --release
+        env:
+          KS_B64: ${{ secrets.DREWZER_TV_KEYSTORE }}
+          KS_PASS: ${{ secrets.DREWZER_TV_KEYSTORE_PASSWORD }}
+      - name: Package
+        run: |
+          mkdir -p out
+          find target -name "*.apk" -path "*release*" -exec ls -la {} \;
+          cp "$(find target -name 'Drewzer.apk' -path '*release*' | head -n1)" out/DrewzerTV.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DrewzerTV-android
+          path: out/DrewzerTV.apk

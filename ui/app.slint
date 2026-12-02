@@ -103,7 +103,7 @@ component WinButton inherits Rectangle {
 
 export component AppWindow inherits Window {
     in property <image> logo;
-    in property <bool> maximized;
+    in property <bool> is-max;
     callback start-drag();
     // 0..7: N, NE, E, SE, S, SW, W, NW
     callback start-resize(int);
@@ -265,7 +265,7 @@ export component AppWindow inherits Window {
                         }
                         WinButton {
                             y: (parent.height - self.height) / 2;
-                            icon: root.maximized ? @image-url("icons/restore.svg") : @image-url("icons/maximize.svg");
+                            icon: root.is-max ? @image-url("icons/restore.svg") : @image-url("icons/maximize.svg");
                             clicked => { root.win-maximize(); }
                         }
                         WinButton {
@@ -409,7 +409,7 @@ export component AppWindow inherits Window {
     }
 
     // ---------- bordi per ridimensionare (finestra senza cornice) ----------
-    if !root.maximized: Rectangle {
+    if !root.is-max: Rectangle {
         property <length> b: 6px;
         TouchArea {
             x: parent.b * 2; y: 0; width: root.width - parent.b * 4; height: parent.b;

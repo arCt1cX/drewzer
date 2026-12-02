@@ -1,0 +1,1163 @@
+// Drewzer per Google TV: interfaccia a "10 piedi" comandata dal telecomando.
+// Tutta la logica dei tasti è in Rust (src/tv.rs); qui solo la resa grafica.
+// Le misure usano Tv.u = altezza / 1080: identica a 720p, 1080p e 4K.
+
+import { Theme, TrackRow, CardRow, LyricRow } from "theme.slint";
+
+export struct TvRow {
+    title: string,
+    cards: [CardRow],
+    // colonna a fuoco (per lo scorrimento orizzontale)
+    col: int,
+}
+
+export global Tv {
+    in-out property <length> u: 1px;
+
+    // 0 home, 1 cerca, 2 libreria, 3 dettaglio, 4 player
+    in property <int> screen: 0;
+    in property <bool> rail-focus;
+    in property <int> rail-index: 1;
+    in property <string> greeting: "Ciao";
+    in property <string> heading;
+
+    // righe di card (home / libreria / risultati ricerca)
+    in property <[TvRow]> rows;
+    in property <int> row: 0;
+    in property <bool> loading;
+    in property <string> message;
+
+    // ricerca
+    in property <string> query;
+    // indice tasto a fuoco nella tastiera, -1 = tastiera non a fuoco
+    in property <int> key-index: 0;
+
+    // dettaglio
+    in property <string> d-title;
+    in property <string> d-subtitle;
+    in property <image> d-cover;
+    in property <bool> d-has-cover;
+    in property <bool> d-round;
+    in property <[TrackRow]> d-tracks;
+    // -1..-3 = pulsanti (Riproduci, Casuale, Salva), 0.. = brano
+    in property <int> d-focus: -1;
+
+    // riproduzione
+    in property <bool> has-track;
+    in property <bool> playing;
+    in property <string> np-title;
+    in property <string> np-sub;
+    in property <image> np-cover;
+    in property <bool> np-has-cover;
+    in property <color> np-color: #6B3FA0;
+    in property <bool> np-liked;
+    in property <float> position;
+    in property <float> duration;
+    in property <string> pos-text: "0:00";
+    in property <string> dur-text: "0:00";
+    in property <[float]> waveform;
+    in property <[LyricRow]> lyrics;
+    in property <int> lyric-index: -1;
+    in property <bool> lyrics-synced;
+    in property <string> lyric-line;
+    in property <[TrackRow]> queue;
+    in property <int> queue-index;
+    in property <int> queue-focus;
+    in property <bool> moving;
+    // 0 principale, 1 controlli, 2 "quando finisce", 3 coda
+    in property <int> p-area;
+    in property <int> p-index;
+    in property <bool> shuffle;
+    in property <bool> repeat-one;
+    in property <int> end-mode: 1;
+    in property <bool> show-queue;
+
+    // overlay
+    in property <bool> menu-open;
+    in property <string> menu-title;
+    in property <[string]> menu-items;
+    in property <int> menu-index;
+    in property <string> toast;
+    in property <int> toast-serial;
+    in property <string> osd;
+    in property <int> osd-serial;
+    in property <bool> holding;
+    in property <bool> ambient;
+    in property <bool> help;
+
+    // Tasto premuto/rilasciato: testo del tasto, premuto?, ripetizione automatica?
+    callback key(string, bool, bool) -> bool;
+}
+
+component Ico inherits Image {
+    in property <length> s: 30 * Tv.u;
+    width: s;
+    height: s;
+    image-fit: contain;
+}
+
+component Cov inherits Rectangle {
+    in property <image> src;
+    in property <bool> has;
+    in property <bool> round;
+    in property <color> tint: Theme.surface3;
+    border-radius: round ? self.width / 2 : 22 * Tv.u;
+    clip: true;
+    background: tint;
+    if !root.has: Rectangle {
+        x: parent.width * 0.42;
+        y: parent.height * 0.42;
+        width: parent.width * 0.75;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: #ffffff1c;
+    }
+    if root.has: Image {
+        source: root.src;
+        width: parent.width;
+        height: parent.height;
+        image-fit: cover;
+    }
+}
+
+component Card inherits Rectangle {
+    in property <CardRow> card;
+    in property <bool> focused;
+    property <length> side: 290 * Tv.u;
+    width: focused ? side * 1.1 : side;
+    height: side * 1.1 + 88 * Tv.u;
+    animate width { duration: 180ms; easing: ease-out; }
+    VerticalLayout {
+        alignment: start;
+        spacing: 16 * Tv.u;
+        Rectangle {
+            height: root.width;
+            border-radius: card.round ? self.width / 2 : 26 * Tv.u;
+            border-width: root.focused ? 5 * Tv.u : 0;
+            border-color: Theme.text;
+            drop-shadow-blur: root.focused ? 60 * Tv.u : 0;
+            drop-shadow-color: Theme.accent.with-alpha(0.55);
+            Cov {
+                x: root.focused ? 10 * Tv.u : 0;
+                y: self.x;
+                width: parent.width - 2 * self.x;
+                height: self.width;
+                round: card.round;
+                src: card.cover;
+                has: card.has-cover;
+                tint: card.kind == "liked" ? Theme.accent-lo : card.tint;
+                if card.kind == "liked" && !card.has-cover: Image {
+                    source: @image-url("icons/heart-fill.svg");
+                    colorize: Theme.accent;
+                    width: parent.width * 0.34;
+                    height: self.width;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                }
+            }
+        }
+        Text {
+            text: card.title;
+            font-size: 25 * Tv.u;
+            font-weight: 700;
+            color: root.focused ? Theme.text : #C9C1D8;
+            overflow: elide;
+        }
+        Text {
+            text: card.subtitle;
+            font-size: 19 * Tv.u;
+            color: Theme.muted;
+            overflow: elide;
+        }
+    }
+}
+
+component CardRowView inherits Rectangle {
+    in property <TvRow> data;
+    in property <bool> active;
+    property <length> step: 290 * Tv.u + 36 * Tv.u;
+    height: 470 * Tv.u;
+    Text {
+        x: 6 * Tv.u;
+        y: 0;
+        width: parent.width - 102 * Tv.u;
+        overflow: elide;
+        horizontal-alignment: left;
+        text: data.title;
+        font-size: 32 * Tv.u;
+        font-weight: 700;
+        color: root.active ? Theme.text : #C9C1D8;
+    }
+    Rectangle {
+        y: 64 * Tv.u;
+        height: parent.height - 64 * Tv.u;
+        width: parent.width;
+        clip: false;
+        HorizontalLayout {
+            x: 6 * Tv.u - max(0, data.col - 3) * root.step * (root.active ? 1 : 0);
+            animate x { duration: 320ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+            spacing: 36 * Tv.u;
+            alignment: start;
+            for c[i] in data.cards: Card {
+                card: c;
+                focused: root.active && i == data.col && !Tv.rail-focus;
+                y: self.focused ? 0 : 14 * Tv.u;
+            }
+        }
+    }
+}
+
+component RailButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> selected;
+    in property <bool> focused;
+    width: 80 * Tv.u;
+    height: self.width;
+    border-radius: 22 * Tv.u;
+    background: focused ? Theme.text : selected ? Theme.surface3 : transparent;
+    animate background { duration: 140ms; }
+    Ico {
+        source: root.icon;
+        s: 32 * Tv.u;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        colorize: root.focused ? Theme.on-accent : root.selected ? Theme.text : Theme.muted;
+    }
+    if root.focused: Rectangle {
+        x: parent.width + 18 * Tv.u;
+        y: (parent.height - self.height) / 2;
+        width: tl.preferred-width + 32 * Tv.u;
+        height: 46 * Tv.u;
+        border-radius: 12 * Tv.u;
+        background: Theme.text;
+        tl := Text {
+            text: root.label;
+            font-size: 22 * Tv.u;
+            font-weight: 700;
+            color: Theme.on-accent;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component Chip inherits Rectangle {
+    in property <string> key;
+    in property <string> text;
+    height: 44 * Tv.u;
+    width: hl.preferred-width;
+    border-radius: 22 * Tv.u;
+    background: Theme.surface2;
+    hl := HorizontalLayout {
+        padding-left: 20 * Tv.u;
+        padding-right: 20 * Tv.u;
+        spacing: 10 * Tv.u;
+        Text { text: root.key; font-size: 18 * Tv.u; font-weight: 800; color: Theme.text; vertical-alignment: center; }
+        Text { text: root.text; font-size: 18 * Tv.u; color: #C9C1D8; vertical-alignment: center; }
+    }
+}
+
+component NowChip inherits Rectangle {
+    height: 76 * Tv.u;
+    width: nl.preferred-width;
+    border-radius: 38 * Tv.u;
+    background: #15121B;
+    border-width: 1px;
+    border-color: #262033;
+    nl := HorizontalLayout {
+        padding-left: 12 * Tv.u;
+        padding-right: 28 * Tv.u;
+        spacing: 16 * Tv.u;
+        Cov {
+            width: 54 * Tv.u;
+            height: self.width;
+            y: 11 * Tv.u;
+            round: true;
+            src: Tv.np-cover;
+            has: Tv.np-has-cover;
+        }
+        VerticalLayout {
+            alignment: center;
+            Text { text: Tv.np-title; font-size: 21 * Tv.u; font-weight: 700; color: Theme.text; max-width: 420 * Tv.u; overflow: elide; }
+            Text { text: Tv.playing ? "♪ " + Tv.np-sub : Tv.np-sub; font-size: 17 * Tv.u; color: Theme.muted; max-width: 420 * Tv.u; overflow: elide; }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Schermate
+// ---------------------------------------------------------------------------
+
+component RowsScreen inherits Rectangle {
+    in property <string> heading;
+    in property <bool> show-hints;
+    clip: true;
+    Rectangle {
+        x: 76 * Tv.u;
+        width: parent.width - 76 * Tv.u;
+        y: 58 * Tv.u - max(0, Tv.row) * 470 * Tv.u - (Tv.row > 0 ? 150 * Tv.u : 0);
+        animate y { duration: 360ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        // intestazione
+        Rectangle {
+            y: 0;
+            height: 110 * Tv.u;
+            Text {
+                x: 0;
+                text: root.heading;
+                font-size: 60 * Tv.u;
+                font-weight: 800;
+                letter-spacing: -1px;
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+            if Tv.has-track: NowChip {
+                x: parent.width - self.width - 96 * Tv.u;
+                y: (parent.height - self.height) / 2;
+            }
+        }
+        if Tv.loading && Tv.rows.length == 0: Text {
+            x: 0;
+            y: 200 * Tv.u;
+            text: "…";
+            font-size: 60 * Tv.u;
+            color: Theme.muted;
+        }
+        if Tv.message != "": Text {
+            x: 0;
+            y: 180 * Tv.u;
+            width: parent.width - 96 * Tv.u;
+            text: Tv.message;
+            font-size: 28 * Tv.u;
+            color: Theme.muted;
+            wrap: word-wrap;
+        }
+        for r[i] in Tv.rows: CardRowView {
+            y: 150 * Tv.u + i * 470 * Tv.u;
+            width: parent.width;
+            data: r;
+            active: i == Tv.row && !Tv.rail-focus;
+        }
+    }
+    // suggerimenti fissi in basso, su una sfumatura
+    if root.show-hints && Tv.rows.length > 0 && !Tv.rail-focus: Rectangle {
+        y: parent.height - self.height;
+        height: 120 * Tv.u;
+        background: @linear-gradient(180deg, Theme.bg.with-alpha(0) 0%, Theme.bg.with-alpha(0.92) 55%, Theme.bg 100%);
+        HorizontalLayout {
+            x: 76 * Tv.u;
+            y: parent.height - 72 * Tv.u;
+            height: 44 * Tv.u;
+            spacing: 14 * Tv.u;
+            alignment: start;
+            Chip { key: "OK"; text: @tr("play"); }
+            Chip { key: @tr("Hold OK"); text: @tr("more options"); }
+            Chip { key: "◀"; text: @tr("side menu and remote guide"); }
+        }
+    }
+}
+
+component SearchScreen inherits Rectangle {
+    property <[string]> keys: ["A","B","C","D","E","F","G","H","I","J","K","L","M","N","O","P","Q","R","S","T","U","V","W","X","Y","Z","1","2","3","4","5","6","7","8","9","0"];
+    clip: true;
+    Rectangle {
+        x: 76 * Tv.u;
+        width: parent.width - 76 * Tv.u;
+        y: 58 * Tv.u - (Tv.row > 0 ? 470 * Tv.u : 0) - max(0, Tv.row - 1) * 470 * Tv.u;
+        animate y { duration: 360ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        Rectangle {
+            y: 0;
+            width: parent.width - 96 * Tv.u;
+            height: 92 * Tv.u;
+            border-radius: 46 * Tv.u;
+            background: Theme.surface2;
+            border-width: 2px;
+            border-color: Tv.row == 0 ? Theme.accent : Theme.line;
+            HorizontalLayout {
+                padding-left: 34 * Tv.u;
+                padding-right: 34 * Tv.u;
+                spacing: 20 * Tv.u;
+                Ico { y: 30 * Tv.u; source: @image-url("icons/search.svg"); colorize: Theme.muted; }
+                Text {
+                    text: Tv.query != "" ? Tv.query : @tr("Search songs, albums, artists, videos");
+                    font-size: 32 * Tv.u;
+                    color: Tv.query != "" ? Theme.text : Theme.faint;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+            }
+        }
+        // tastiera a schermo (10 colonne)
+        Rectangle {
+            y: 130 * Tv.u;
+            height: 300 * Tv.u;
+            for k[i] in root.keys: Rectangle {
+                x: mod(i, 10) * 96 * Tv.u;
+                y: floor(i / 10) * 84 * Tv.u;
+                width: 84 * Tv.u;
+                height: 72 * Tv.u;
+                border-radius: 16 * Tv.u;
+                background: Tv.row == 0 && Tv.key-index == i && !Tv.rail-focus ? Theme.text : Theme.surface2;
+                Text {
+                    text: k;
+                    font-size: 27 * Tv.u;
+                    font-weight: 600;
+                    color: Tv.row == 0 && Tv.key-index == i && !Tv.rail-focus ? Theme.on-accent : Theme.text;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            for k[j] in [@tr("Space"), @tr("Delete")]: Rectangle {
+                x: (6 + j * 2) * 96 * Tv.u;
+                y: 3 * 84 * Tv.u;
+                width: 180 * Tv.u;
+                height: 72 * Tv.u;
+                border-radius: 16 * Tv.u;
+                background: Tv.row == 0 && Tv.key-index == 36 + j && !Tv.rail-focus ? Theme.text : Theme.surface2;
+                Text {
+                    text: k;
+                    font-size: 22 * Tv.u;
+                    font-weight: 600;
+                    color: Tv.row == 0 && Tv.key-index == 36 + j && !Tv.rail-focus ? Theme.on-accent : Theme.text;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        if Tv.loading: Text {
+            x: 0;
+            y: 470 * Tv.u;
+            text: "…";
+            font-size: 50 * Tv.u;
+            color: Theme.muted;
+        }
+        if Tv.message != "": Text {
+            x: 0;
+            y: 470 * Tv.u;
+            text: Tv.message;
+            font-size: 26 * Tv.u;
+            color: Theme.muted;
+        }
+        for r[i] in Tv.rows: CardRowView {
+            y: 470 * Tv.u + i * 470 * Tv.u;
+            width: parent.width;
+            data: r;
+            active: i + 1 == Tv.row && !Tv.rail-focus;
+        }
+    }
+}
+
+component DetailScreen inherits Rectangle {
+    clip: true;
+    Rectangle {
+        x: 76 * Tv.u;
+        width: parent.width - 172 * Tv.u;
+        y: 58 * Tv.u - (Tv.d-focus > 4 ? (Tv.d-focus - 4) * 96 * Tv.u : 0) - (Tv.d-focus >= 0 ? 160 * Tv.u : 0);
+        animate y { duration: 320ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        HorizontalLayout {
+            y: 0;
+            height: 300 * Tv.u;
+            spacing: 44 * Tv.u;
+            Cov {
+                width: 300 * Tv.u;
+                height: self.width;
+                round: Tv.d-round;
+                src: Tv.d-cover;
+                has: Tv.d-has-cover;
+                drop-shadow-blur: 50 * Tv.u;
+                drop-shadow-color: #000c;
+            }
+            VerticalLayout {
+                alignment: end;
+                spacing: 14 * Tv.u;
+                Text {
+                    text: Tv.d-title;
+                    font-size: 58 * Tv.u;
+                    font-weight: 800;
+                    color: Theme.text;
+                    overflow: elide;
+                }
+                Text {
+                    text: Tv.d-subtitle;
+                    font-size: 24 * Tv.u;
+                    color: Theme.muted;
+                    overflow: elide;
+                }
+                HorizontalLayout {
+                    spacing: 18 * Tv.u;
+                    alignment: start;
+                    padding-top: 12 * Tv.u;
+                    for b[i] in [@tr("Play"), @tr("Shuffle"), @tr("Save as playlist")]: Rectangle {
+                        property <bool> f: Tv.d-focus == -1 - i && !Tv.rail-focus;
+                        height: 66 * Tv.u;
+                        width: bt.preferred-width + 60 * Tv.u;
+                        border-radius: 33 * Tv.u;
+                        background: f ? Theme.text : i == 0 ? Theme.accent : Theme.surface2;
+                        bt := Text {
+                            text: b;
+                            font-size: 23 * Tv.u;
+                            font-weight: 700;
+                            color: parent.f || i == 0 ? Theme.on-accent : Theme.text;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+        for t[i] in Tv.d-tracks: trow := Rectangle {
+            property <bool> f: Tv.d-focus == i && !Tv.rail-focus;
+            y: 350 * Tv.u + i * 96 * Tv.u;
+            height: 84 * Tv.u;
+            border-radius: 18 * Tv.u;
+            background: f ? Theme.text : t.playing ? Theme.accent.with-alpha(0.16) : transparent;
+            HorizontalLayout {
+                padding-left: 20 * Tv.u;
+                padding-right: 26 * Tv.u;
+                spacing: 22 * Tv.u;
+                Text {
+                    width: 40 * Tv.u;
+                    text: i + 1;
+                    font-size: 22 * Tv.u;
+                    color: trow.f ? Theme.on-accent : Theme.faint;
+                    vertical-alignment: center;
+                }
+                Cov {
+                    width: 60 * Tv.u;
+                    height: self.width;
+                    y: 12 * Tv.u;
+                    src: t.cover;
+                    has: t.has-cover;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    Text {
+                        text: t.title;
+                        font-size: 25 * Tv.u;
+                        font-weight: 700;
+                        color: trow.f ? Theme.on-accent : t.playing ? Theme.accent-hi : Theme.text;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: t.artists;
+                        font-size: 19 * Tv.u;
+                        color: trow.f ? #3A3348 : Theme.muted;
+                        overflow: elide;
+                    }
+                }
+                Text {
+                    text: t.year;
+                    font-size: 19 * Tv.u;
+                    color: trow.f ? #3A3348 : Theme.faint;
+                    vertical-alignment: center;
+                }
+                if t.liked: Ico {
+                    y: 28 * Tv.u;
+                    s: 26 * Tv.u;
+                    source: @image-url("icons/heart-fill.svg");
+                    colorize: Theme.accent;
+                }
+                Text {
+                    width: 70 * Tv.u;
+                    text: t.duration;
+                    font-size: 19 * Tv.u;
+                    color: trow.f ? #3A3348 : Theme.muted;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}
+
+component PlayerScreen inherits Rectangle {
+    background: Theme.bg;
+    clip: true;
+    Rectangle {
+        x: -200 * Tv.u;
+        y: -260 * Tv.u;
+        width: 1300 * Tv.u;
+        height: self.width;
+        background: @radial-gradient(circle, Tv.np-color.with-alpha(0.45) 0%, Tv.np-color.with-alpha(0.12) 45%, transparent 70%);
+    }
+    // sinistra: copertina, titolo, onda, controlli
+    VerticalLayout {
+        x: 120 * Tv.u;
+        y: 100 * Tv.u;
+        width: 720 * Tv.u;
+        alignment: start;
+        spacing: 0;
+        HorizontalLayout {
+            alignment: center;
+            Cov {
+                width: 460 * Tv.u;
+                height: self.width;
+                src: Tv.np-cover;
+                has: Tv.np-has-cover;
+                drop-shadow-blur: 110 * Tv.u;
+                drop-shadow-offset-y: 40 * Tv.u;
+                drop-shadow-color: Tv.np-color.with-alpha(0.55);
+            }
+        }
+        Rectangle { height: 40 * Tv.u; }
+        HorizontalLayout {
+            spacing: 18 * Tv.u;
+            Text {
+                text: Tv.np-title;
+                font-size: 50 * Tv.u;
+                font-weight: 800;
+                color: Theme.text;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            Ico {
+                y: 10 * Tv.u;
+                s: 46 * Tv.u;
+                source: Tv.np-liked ? @image-url("icons/heart-fill.svg") : @image-url("icons/heart.svg");
+                colorize: Tv.np-liked ? Theme.accent : Theme.faint;
+            }
+        }
+        Text {
+            text: Tv.np-sub;
+            font-size: 25 * Tv.u;
+            color: Theme.muted;
+            overflow: elide;
+        }
+        Rectangle { height: 30 * Tv.u; }
+        wf := Rectangle {
+            height: 64 * Tv.u;
+            property <int> n: Tv.waveform.length > 0 ? Tv.waveform.length : 1;
+            property <float> prog: Tv.duration > 0 ? Tv.position / Tv.duration : 0;
+            if Tv.waveform.length == 0: Rectangle {
+                y: (parent.height - self.height) / 2;
+                height: 6 * Tv.u;
+                border-radius: 3 * Tv.u;
+                background: #3A3348;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * wf.prog;
+                    border-radius: 3 * Tv.u;
+                    background: Theme.accent;
+                }
+            }
+            for p[i] in Tv.waveform: Rectangle {
+                x: i * parent.width / parent.n;
+                width: max(2px, parent.width / parent.n - 3px);
+                height: max(4px, parent.height * p);
+                y: (parent.height - self.height) / 2;
+                border-radius: 2px;
+                background: (i + 0.5) / parent.n <= parent.prog ? Theme.accent : #3A3348;
+            }
+        }
+        HorizontalLayout {
+            Text { text: Tv.pos-text; font-size: 20 * Tv.u; color: Theme.muted; }
+            Rectangle { horizontal-stretch: 1; }
+            Text { text: Tv.dur-text; font-size: 20 * Tv.u; color: Theme.muted; }
+        }
+        Rectangle { height: 30 * Tv.u; }
+        // controlli: casuale, precedente, play, successivo, ripeti
+        HorizontalLayout {
+            alignment: center;
+            spacing: 24 * Tv.u;
+            for c[i] in [@image-url("icons/shuffle.svg"), @image-url("icons/prev.svg"), @image-url("icons/play.svg"), @image-url("icons/next.svg"), @image-url("icons/repeat.svg")]: Rectangle {
+                property <bool> f: (Tv.p-area == 1 || Tv.p-area == 0) && Tv.p-index == i && Tv.p-area != 3;
+                property <bool> big: i == 2;
+                width: big ? 108 * Tv.u : 78 * Tv.u;
+                height: self.width;
+                y: big ? 0 : 15 * Tv.u;
+                border-radius: self.width / 2;
+                background: big ? (f ? Theme.accent-hi : Theme.accent) : (f ? Theme.surface3 : transparent);
+                border-width: f ? 4 * Tv.u : 0;
+                border-color: Theme.text;
+                Ico {
+                    s: parent.big ? 44 * Tv.u : 32 * Tv.u;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    source: i == 2 ? (Tv.playing ? @image-url("icons/pause.svg") : @image-url("icons/play.svg")) : i == 4 && Tv.repeat-one ? @image-url("icons/repeat-one.svg") : c;
+                    colorize: parent.big ? Theme.on-accent : (i == 0 && Tv.shuffle) || (i == 4 && Tv.repeat-one) ? Theme.accent-hi : Theme.text;
+                }
+            }
+        }
+        Rectangle { height: 30 * Tv.u; }
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: eml.preferred-width;
+                height: 64 * Tv.u;
+                border-radius: 18 * Tv.u;
+                background: Theme.surface2;
+                eml := HorizontalLayout {
+                    padding: 6 * Tv.u;
+                    spacing: 6 * Tv.u;
+                    for m[i] in [@tr("Restart"), @tr("Similar songs"), @tr("Stop")]: Rectangle {
+                        property <bool> f: Tv.p-area == 2 && Tv.p-index == i;
+                        width: mt.preferred-width + 52 * Tv.u;
+                        border-radius: 13 * Tv.u;
+                        background: i == Tv.end-mode ? Theme.accent : transparent;
+                        border-width: f ? 3 * Tv.u : 0;
+                        border-color: Theme.text;
+                        mt := Text {
+                            text: m;
+                            font-size: 21 * Tv.u;
+                            font-weight: 600;
+                            color: i == Tv.end-mode ? Theme.on-accent : Theme.text;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // destra: testo / coda
+    Rectangle {
+        x: 960 * Tv.u;
+        y: 90 * Tv.u;
+        width: 860 * Tv.u;
+        height: 860 * Tv.u;
+        border-radius: 34 * Tv.u;
+        background: #0E0C12b8;
+        border-width: 1px;
+        border-color: #ffffff12;
+        clip: true;
+        HorizontalLayout {
+            x: 34 * Tv.u;
+            y: 30 * Tv.u;
+            height: 50 * Tv.u;
+            spacing: 12 * Tv.u;
+            alignment: start;
+            for tb[i] in [@tr("Lyrics"), @tr("Queue")]: Rectangle {
+                property <bool> sel: (i == 1) == Tv.show-queue;
+                width: tt.preferred-width + 52 * Tv.u;
+                border-radius: 25 * Tv.u;
+                background: sel ? Theme.text : Theme.surface2;
+                tt := Text {
+                    text: tb;
+                    font-size: 21 * Tv.u;
+                    font-weight: 700;
+                    color: parent.sel ? Theme.on-accent : Theme.text;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        if !Tv.show-queue: Rectangle {
+            x: 44 * Tv.u;
+            width: parent.width - 88 * Tv.u;
+            y: 110 * Tv.u;
+            height: parent.height - 110 * Tv.u;
+            clip: true;
+            if Tv.lyrics.length == 0: Text {
+                text: @tr("Lyrics not available");
+                font-size: 34 * Tv.u;
+                color: Theme.muted;
+                vertical-alignment: center;
+                horizontal-alignment: center;
+            }
+            // righe alte uguali (fino a 2 righe di testo): lo scorrimento resta semplice e preciso
+            ly := VerticalLayout {
+                property <length> lh: Tv.lyrics-synced ? 112 * Tv.u : 84 * Tv.u;
+                y: Tv.lyrics-synced ? 270 * Tv.u - max(0, Tv.lyric-index) * self.lh : 20 * Tv.u;
+                animate y { duration: 600ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                spacing: 0;
+                for l[i] in Tv.lyrics: Text {
+                    height: ly.lh;
+                    text: l.text;
+                    font-size: Tv.lyrics-synced ? 38 * Tv.u : 28 * Tv.u;
+                    font-weight: 800;
+                    color: !Tv.lyrics-synced ? #F2EEF8d0 : i == Tv.lyric-index ? #ffffff : i < Tv.lyric-index ? #ffffff40 : #ffffff8c;
+                    animate color { duration: 300ms; }
+                    wrap: word-wrap;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        if Tv.show-queue: Rectangle {
+            x: 30 * Tv.u;
+            width: parent.width - 60 * Tv.u;
+            y: 110 * Tv.u;
+            height: parent.height - 140 * Tv.u;
+            clip: true;
+            for q[i] in Tv.queue: qrow := Rectangle {
+                property <bool> f: Tv.p-area == 3 && i == Tv.queue-focus;
+                y: i * 96 * Tv.u - max(0, Tv.queue-focus - 3) * 96 * Tv.u;
+                animate y { duration: 250ms; }
+                height: 88 * Tv.u;
+                border-radius: 18 * Tv.u;
+                background: f ? Theme.text : i == Tv.queue-index ? Theme.accent.with-alpha(0.16) : transparent;
+                border-width: f && Tv.moving ? 3 * Tv.u : 0;
+                border-color: Theme.accent;
+                HorizontalLayout {
+                    padding-left: 18 * Tv.u;
+                    padding-right: 18 * Tv.u;
+                    spacing: 20 * Tv.u;
+                    Cov {
+                        width: 62 * Tv.u;
+                        height: self.width;
+                        y: 13 * Tv.u;
+                        src: q.cover;
+                        has: q.has-cover;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        Text {
+                            text: q.title;
+                            font-size: 24 * Tv.u;
+                            font-weight: 700;
+                            color: qrow.f ? Theme.on-accent : i == Tv.queue-index ? Theme.accent-hi : Theme.text;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: q.artists;
+                            font-size: 18 * Tv.u;
+                            color: qrow.f ? #3A3348 : Theme.muted;
+                            overflow: elide;
+                        }
+                    }
+                    if qrow.f && Tv.moving: Text {
+                        text: "▲▼";
+                        font-size: 22 * Tv.u;
+                        font-weight: 800;
+                        color: Theme.accent-lo;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+    // suggerimenti per il telecomando, sotto il pannello
+    HorizontalLayout {
+        x: 960 * Tv.u;
+        y: 978 * Tv.u;
+        height: 44 * Tv.u;
+        spacing: 12 * Tv.u;
+        alignment: start;
+        if Tv.p-area == 0: Chip { key: "▲"; text: @tr("queue"); }
+        if Tv.p-area == 0: Chip { key: "▼"; text: @tr("controls"); }
+        if Tv.p-area == 0: Chip { key: "◀ ▶"; text: @tr("10 s · twice: change song"); }
+        if Tv.p-area == 0: Chip { key: @tr("Hold OK"); text: "♥"; }
+        if Tv.p-area == 3 && !Tv.moving: Chip { key: "OK"; text: @tr("play"); }
+        if Tv.p-area == 3 && !Tv.moving: Chip { key: @tr("Hold OK"); text: @tr("move"); }
+        if Tv.p-area == 3 && !Tv.moving: Chip { key: "◀"; text: @tr("close"); }
+        if Tv.p-area == 3 && Tv.moving: Chip { key: "▲ ▼"; text: @tr("move"); }
+        if Tv.p-area == 3 && Tv.moving: Chip { key: "OK"; text: @tr("confirm"); }
+        if Tv.p-area == 1 || Tv.p-area == 2: Chip { key: "◀ ▶"; text: @tr("choose"); }
+        if Tv.p-area == 1 || Tv.p-area == 2: Chip { key: "OK"; text: @tr("confirm"); }
+        if Tv.p-area == 1 || Tv.p-area == 2: Chip { key: "▲"; text: @tr("back"); }
+    }
+}
+
+struct HelpRow { k: string, d: string }
+
+component HelpColumn inherits VerticalLayout {
+    in property <string> title;
+    in property <[HelpRow]> rows;
+    alignment: start;
+    spacing: 10 * Tv.u;
+    horizontal-stretch: 1;
+    Text { text: root.title; font-size: 28 * Tv.u; font-weight: 700; color: Theme.accent-hi; height: 50 * Tv.u; }
+    for r in root.rows: HorizontalLayout {
+        height: 48 * Tv.u;
+        spacing: 24 * Tv.u;
+        Rectangle {
+            width: 250 * Tv.u;
+            Rectangle {
+                x: 0;
+                y: (parent.height - self.height) / 2;
+                width: kt.preferred-width + 24 * Tv.u;
+                height: 40 * Tv.u;
+                border-radius: 10 * Tv.u;
+                background: Theme.surface3;
+                kt := Text { text: r.k; font-size: 19 * Tv.u; font-weight: 700; color: Theme.text; horizontal-alignment: center; vertical-alignment: center; }
+            }
+        }
+        Text { text: r.d; font-size: 21 * Tv.u; color: #C9C1D8; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+    }
+}
+
+component HelpOverlay inherits Rectangle {
+    background: #060509f4;
+    VerticalLayout {
+        alignment: start;
+        padding-left: 110 * Tv.u;
+        padding-right: 110 * Tv.u;
+        padding-top: 70 * Tv.u;
+        spacing: 34 * Tv.u;
+        Text { text: @tr("Remote control"); font-size: 46 * Tv.u; font-weight: 800; color: Theme.text; }
+        HorizontalLayout {
+            spacing: 80 * Tv.u;
+            alignment: stretch;
+            HelpColumn {
+                title: @tr("In the player");
+                rows: [
+                    { k: "OK", d: @tr("Play / pause") },
+                    { k: "◀ / ▶", d: @tr("Back / forward 10 seconds") },
+                    { k: "▶ ▶", d: @tr("Next song (press twice quickly)") },
+                    { k: "◀ ◀", d: @tr("Previous song") },
+                    { k: @tr("Hold ▶"), d: @tr("Fast forward") },
+                    { k: @tr("Hold OK"), d: @tr("Heart: add to Favorites") },
+                    { k: "▲", d: @tr("Queue (hold OK on a song to move it)") },
+                    { k: "▼", d: @tr("Shuffle, repeat, when the queue ends") },
+                    { k: @tr("Back"), d: @tr("Home, the music keeps playing") },
+                ];
+            }
+            HelpColumn {
+                title: @tr("In lists");
+                rows: [
+                    { k: @tr("Arrows"), d: @tr("Move between covers and rows") },
+                    { k: "OK", d: @tr("Play") },
+                    { k: @tr("Hold OK"), d: @tr("Menu: play next, add to playlist, radio") },
+                    { k: @tr("◀ at row start"), d: @tr("Side menu") },
+                    { k: @tr("Back"), d: @tr("Up; on Home opens the player") },
+                    { k: @tr("30 s idle"), d: @tr("Ambient mode with big lyrics") },
+                    { k: @tr("Media keys"), d: @tr("Play/pause, next and previous work everywhere") },
+                    { k: @tr("Side menu"), d: @tr("This guide (also the Menu key)") },
+                ];
+            }
+        }
+        Text { text: @tr("Press OK or Back to close"); font-size: 22 * Tv.u; color: Theme.muted; }
+    }
+}
+export component TvWindow inherits Window {
+    in property <image> logo;
+    title: "Drewzer TV";
+    icon: logo;
+    preferred-width: 1280px;
+    preferred-height: 720px;
+    min-width: 640px;
+    min-height: 360px;
+    background: Theme.bg;
+    default-font-family: "Inter";
+    changed height => { Tv.u = self.height / 1080; }
+    init => {
+        Tv.u = self.height / 1080;
+        fs.focus();
+    }
+
+    fs := FocusScope {
+        key-pressed(e) => {
+            return Tv.key(e.text, true, e.repeat) ? accept : reject;
+        }
+        key-released(e) => {
+            return Tv.key(e.text, false, false) ? accept : reject;
+        }
+
+        // barra laterale
+        if Tv.screen != 4: Rectangle {
+            x: 0;
+            width: 132 * Tv.u;
+            z: 5;
+            background: Theme.bg;
+            Rectangle {
+                x: parent.width - 1px;
+                width: 1px;
+                background: #1C1724;
+            }
+            VerticalLayout {
+                padding-top: 58 * Tv.u;
+                spacing: 16 * Tv.u;
+                alignment: start;
+                HorizontalLayout {
+                    alignment: center;
+                    padding-bottom: 34 * Tv.u;
+                    Image { source: root.logo; width: 60 * Tv.u; height: self.width; }
+                }
+                for b[i] in [
+                    { icon: @image-url("icons/search.svg"), label: @tr("Search") },
+                    { icon: @image-url("icons/home.svg"), label: @tr("Home") },
+                    { icon: @image-url("icons/library.svg"), label: @tr("Library") },
+                    { icon: @image-url("icons/note.svg"), label: @tr("Now playing") },
+                    { icon: @image-url("icons/remote.svg"), label: @tr("Remote guide") },
+                ]: HorizontalLayout {
+                    alignment: center;
+                    RailButton {
+                        icon: b.icon;
+                        label: b.label;
+                        focused: Tv.rail-focus && Tv.rail-index == i;
+                        selected: (i == 0 && Tv.screen == 1) || (i == 1 && Tv.screen == 0) || (i == 2 && Tv.screen == 2);
+                    }
+                }
+            }
+        }
+
+        if Tv.screen == 0: RowsScreen {
+            x: 132 * Tv.u;
+            width: parent.width - 132 * Tv.u;
+            heading: Tv.greeting;
+            show-hints: true;
+        }
+        if Tv.screen == 2: RowsScreen {
+            x: 132 * Tv.u;
+            width: parent.width - 132 * Tv.u;
+            heading: Tv.heading;
+        }
+        if Tv.screen == 1: SearchScreen {
+            x: 132 * Tv.u;
+            width: parent.width - 132 * Tv.u;
+        }
+        if Tv.screen == 3: DetailScreen {
+            x: 132 * Tv.u;
+            width: parent.width - 132 * Tv.u;
+        }
+        if Tv.screen == 4: PlayerScreen { }
+    }
+
+    // modalità Ambient
+    Rectangle {
+        background: #050407;
+        opacity: Tv.ambient ? 1 : 0;
+        visible: self.opacity > 0.01;
+        animate opacity { duration: 1200ms; }
+        VerticalLayout {
+            alignment: center;
+            spacing: 50 * Tv.u;
+            HorizontalLayout {
+                alignment: center;
+                Cov {
+                    width: 420 * Tv.u;
+                    height: self.width;
+                    src: Tv.np-cover;
+                    has: Tv.np-has-cover;
+                    drop-shadow-blur: 120 * Tv.u;
+                    drop-shadow-color: Tv.np-color.with-alpha(0.5);
+                }
+            }
+            Text {
+                text: Tv.lyric-line != "" ? Tv.lyric-line : Tv.np-title;
+                font-size: 56 * Tv.u;
+                font-weight: 800;
+                color: Theme.text;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            Text {
+                text: Tv.np-title + " · " + Tv.np-sub;
+                font-size: 26 * Tv.u;
+                color: Theme.muted;
+                horizontal-alignment: center;
+            }
+        }
+    }
+
+    // menu contestuale
+    if Tv.menu-open: Rectangle {
+        background: #0000008c;
+        Rectangle {
+            width: 640 * Tv.u;
+            height: mvl.preferred-height;
+            border-radius: 30 * Tv.u;
+            background: Theme.surface2;
+            border-width: 1px;
+            border-color: Theme.line;
+            drop-shadow-blur: 100 * Tv.u;
+            drop-shadow-color: #000b;
+            mvl := VerticalLayout {
+                padding: 22 * Tv.u;
+                spacing: 4 * Tv.u;
+                Text { text: Tv.menu-title; font-size: 28 * Tv.u; font-weight: 800; color: Theme.text; overflow: elide; height: 60 * Tv.u; vertical-alignment: center; }
+                for m[i] in Tv.menu-items: Rectangle {
+                    height: 76 * Tv.u;
+                    border-radius: 18 * Tv.u;
+                    background: i == Tv.menu-index ? Theme.text : transparent;
+                    Text {
+                        x: 24 * Tv.u;
+                        text: m;
+                        font-size: 25 * Tv.u;
+                        font-weight: 600;
+                        color: i == Tv.menu-index ? Theme.on-accent : Theme.text;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+
+    // indicatore "tieni premuto"
+    if Tv.holding: Rectangle {
+        x: parent.width - 120 * Tv.u;
+        y: 50 * Tv.u;
+        width: 64 * Tv.u;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: #0A090Dcc;
+        border-width: 6 * Tv.u;
+        border-color: Theme.accent;
+    }
+
+    // OSD (seek, play/pausa, brano)
+    osd := Rectangle {
+        property <int> serial: Tv.osd-serial;
+        property <bool> shown;
+        changed serial => {
+            self.shown = true;
+            osd-timer.running = true;
+            osd-timer.restart();
+        }
+        osd-timer := Timer {
+            interval: 750ms;
+            running: false;
+            triggered => {
+                osd.shown = false;
+                self.running = false;
+            }
+        }
+        x: (parent.width - self.width) / 2;
+        y: parent.height * 0.44;
+        width: ot.preferred-width + 90 * Tv.u;
+        height: 100 * Tv.u;
+        border-radius: 28 * Tv.u;
+        background: #0A090Ddd;
+        border-width: 1px;
+        border-color: Theme.line;
+        opacity: self.shown ? 1 : 0;
+        animate opacity { duration: 160ms; }
+        ot := Text {
+            text: Tv.osd;
+            font-size: 40 * Tv.u;
+            font-weight: 800;
+            color: Theme.text;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    // toast
+    toast := Rectangle {
+        property <int> serial: Tv.toast-serial;
+        property <bool> shown;
+        changed serial => {
+            self.shown = true;
+            toast-timer.running = true;
+            toast-timer.restart();
+        }
+        toast-timer := Timer {
+            interval: 2000ms;
+            running: false;
+            triggered => {
+                toast.shown = false;
+                self.running = false;
+            }
+        }
+        x: (parent.width - self.width) / 2;
+        y: parent.height - 120 * Tv.u + (self.shown ? 0 : 30 * Tv.u);
+        width: tt.preferred-width + 68 * Tv.u;
+        height: 64 * Tv.u;
+        border-radius: 32 * Tv.u;
+        background: Theme.text;
+        opacity: self.shown ? 1 : 0;
+        animate opacity, y { duration: 250ms; easing: ease-out; }
+        tt := Text {
+            text: Tv.toast;
+            font-size: 24 * Tv.u;
+            font-weight: 700;
+            color: Theme.on-accent;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    if Tv.help: HelpOverlay { }
+}
