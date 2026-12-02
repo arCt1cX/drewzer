@@ -134,7 +134,9 @@ async function player(id) {
     }
     const fmts = (p?.streamingData?.adaptiveFormats || []).filter((f) => (f.mimeType || "").startsWith("audio/mp4") && f.url);
     fmts.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
-    return { status, reason: p?.playabilityStatus?.reason || "", url: fmts[0]?.url || "", duration: Number(p?.videoDetails?.lengthSeconds || 0) };
+    // durata esatta dell'audio (approxDurationMs); Safari su iPhone a volte ne calcola una sbagliata
+    const exact = Number(fmts[0]?.approxDurationMs || 0) / 1000;
+    return { status, reason: p?.playabilityStatus?.reason || "", url: fmts[0]?.url || "", duration: exact || Number(p?.videoDetails?.lengthSeconds || 0) };
   }
 }
 

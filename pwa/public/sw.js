@@ -1,5 +1,5 @@
 // Service worker minimo: l'app si apre anche con rete lenta (guscio in cache, aggiornato quando c'è rete).
-const CACHE = "drewzer-v4";
+const CACHE = "drewzer-v5";
 const SHELL = ["/", "/app.css", "/app.js", "/icon.svg", "/icon-180.png", "/manifest.webmanifest"];
 
 self.addEventListener("install", (e) => {

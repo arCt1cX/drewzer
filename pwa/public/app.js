@@ -651,7 +651,7 @@ function toggleLike(t) {
 const urlCache = new Map(); // id -> { url, t }
 async function resolve(id) {
   const c = urlCache.get(id);
-  if (c && Date.now() - c.t < 3 * 3600e3) return c.url;
+  if (c && Date.now() - c.t < 3 * 3600e3) return c;
   const j = await (await fetch("/api/player?v=" + id)).json();
   if (!j.url) {
     const err = new Error(j.reason || j.status || "non disponibile");
@@ -659,8 +659,9 @@ async function resolve(id) {
     err.blocked = j.status === "LOGIN_REQUIRED";
     throw err;
   }
-  urlCache.set(id, { url: j.url, t: Date.now() });
-  return j.url;
+  const e = { url: j.url, dur: j.duration || 0, t: Date.now() };
+  urlCache.set(id, e);
+  return e;
 }
 
 const player = {
@@ -689,12 +690,15 @@ const player = {
     save("plays");
     this.ui(); this.loadLyrics(t); this.media();
     this.via = "";
+    this.knownDur = t.duration || 0;
+    this.endFired = false;
     try {
       if (lib.settings.proxy) this.load("/api/stream?v=" + t.id, "proxy", gen);
       else {
-        const url = await resolve(t.id);
+        const r = await resolve(t.id);
         if (gen !== this.gen) return;
-        this.load(url, "direct", gen);
+        if (r.dur) { this.knownDur = r.dur; t.duration = Math.round(r.dur); }
+        this.load(r.url, "direct", gen);
       }
     } catch (e) {
       if (gen !== this.gen) return;
@@ -757,7 +761,7 @@ const player = {
     if (n && !lib.settings.proxy) setTimeout(() => resolve(n.id).catch(() => {}), 4000);
   },
   next(auto) {
-    if (auto && this.repeatOne) { au.currentTime = 0; au.play(); return; }
+    if (auto && this.repeatOne) { au.currentTime = 0; au.play(); this.endFired = false; return; }
     if (this.pos + 1 < this.queue.length) { this.pos++; this.start(); return; }
     const m = lib.settings.endMode;
     if (m === "restart" && this.queue.length) { this.pos = 0; this.start(); }
@@ -820,7 +824,7 @@ const player = {
     $("#miniA").textContent = t.artist;
     $("#pArtist").textContent = [t.artist, t.album].filter(Boolean).join(" · ");
     $("#pLike").classList.toggle("on", isLiked(t.id));
-    $("#tDur").textContent = fmt(au.duration && isFinite(au.duration) ? au.duration : t.duration);
+    $("#tDur").textContent = fmt(trackDur());
     for (const p of nav.stack) $$(".row[data-l]", p.el).forEach((r) => { const l = p.lists[r.dataset.l]; r.classList.toggle("cur", l?.[+r.dataset.i]?.id === t.id); });
     this.renderQueue();
   },
@@ -918,7 +922,18 @@ const player = {
 // eventi audio
 au.addEventListener("play", () => { player.ui(); if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "playing"; });
 au.addEventListener("pause", () => { player.ui(); if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused"; });
-au.addEventListener("ended", () => player.next(true));
+// durata vera del brano: quella di YouTube; quella calcolata da Safari a volte è sbagliata (più lunga)
+function trackDur() {
+  if (player.knownDur) return player.knownDur;
+  if (au.duration && isFinite(au.duration)) return au.duration;
+  return player.cur()?.duration || 0;
+}
+function trackEnded() {
+  if (player.endFired) return;
+  player.endFired = true;
+  player.next(true);
+}
+au.addEventListener("ended", trackEnded);
 au.addEventListener("error", () => {
   // solo errori della sorgente attuale (non di quelle appena sostituite)
   if (!player.cur() || !player.src || au.src !== player.src) return;
@@ -929,7 +944,9 @@ au.addEventListener("loadedmetadata", () => player.ui());
 let seeking = false;
 au.addEventListener("timeupdate", () => {
   const t = player.cur();
-  const d = au.duration && isFinite(au.duration) ? au.duration : t?.duration || 0;
+  const d = trackDur();
+  // fine vera del brano: non aspettare il silenzio in fondo al file
+  if (player.knownDur && au.currentTime >= player.knownDur - 0.25 && !au.paused) { trackEnded(); return; }
   const p = au.currentTime || 0;
   const f = d ? Math.min(1, p / d) : 0;
   $("#miniBar").style.width = f * 100 + "%";
@@ -967,7 +984,7 @@ $("#lyr").addEventListener("click", (e) => { const p = e.target.closest("[data-l
 // barra di avanzamento trascinabile
 (() => {
   const s = $("#seek");
-  const at = (x) => { const r = s.getBoundingClientRect(); const f = Math.min(1, Math.max(0, (x - r.left) / r.width)); const d = au.duration || player.cur()?.duration || 0; $("#seekFill").style.width = f * 100 + "%"; $("#seekKnob").style.left = f * 100 + "%"; $("#tPos").textContent = fmt(f * d); return f * d; };
+  const at = (x) => { const r = s.getBoundingClientRect(); const f = Math.min(1, Math.max(0, (x - r.left) / r.width)); const d = trackDur(); $("#seekFill").style.width = f * 100 + "%"; $("#seekKnob").style.left = f * 100 + "%"; $("#tPos").textContent = fmt(f * d); return f * d; };
   s.addEventListener("pointerdown", (e) => { seeking = true; s.classList.add("active"); s.setPointerCapture(e.pointerId); at(e.clientX); });
   s.addEventListener("pointermove", (e) => { if (seeking) at(e.clientX); });
   const end = (e) => { if (!seeking) return; seeking = false; s.classList.remove("active"); au.currentTime = at(e.clientX); };
