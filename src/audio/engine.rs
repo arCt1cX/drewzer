@@ -210,6 +210,14 @@ struct Output {
     rate: u32,
     channels: usize,
     playing: bool,
+    /// Nome del dispositivo su cui è aperto il flusso (per seguire il predefinito).
+    dev_name: String,
+}
+
+/// Nome del dispositivo di uscita predefinito attuale del sistema.
+fn default_device_name() -> Option<String> {
+    use cpal::traits::{DeviceTrait, HostTrait};
+    cpal::default_host().default_output_device()?.name().ok()
 }
 
 fn build_output(sh: &Arc<Shared>) -> anyhow::Result<(Output, RbProd)> {
@@ -233,7 +241,9 @@ fn build_output(sh: &Arc<Shared>) -> anyhow::Result<(Output, RbProd)> {
         e
     });
     sh.out_rate.store(rate, Ordering::SeqCst);
-    *sh.dev_info.lock() = format!("{} | {:?} {} Hz {} ch", dev.name().unwrap_or_default(), fmt, rate, channels);
+    let dev_name = dev.name().unwrap_or_default();
+    *sh.dev_info.lock() = format!("{} | {:?} {} Hz {} ch", dev_name, fmt, rate, channels);
+    log::info!("uscita audio: {}", sh.dev_info.lock());
 
     let err_sh = sh.clone();
     let err_fn = move |e: cpal::StreamError| {
@@ -248,7 +258,7 @@ fn build_output(sh: &Arc<Shared>) -> anyhow::Result<(Output, RbProd)> {
         cpal::SampleFormat::I32 => build_typed::<i32>(&dev, &config, sh.clone(), channels, err_fn)?,
         other => anyhow::bail!("formato audio non supportato: {other:?}"),
     };
-    Ok((Output { stream, rate, channels, playing: false }, prod))
+    Ok((Output { stream, rate, channels, playing: false, dev_name }, prod))
 }
 
 fn build_typed<T>(
@@ -347,20 +357,41 @@ struct Track {
 }
 
 fn open_track(key: u64, source: &Source, out_rate: u32) -> anyhow::Result<(Track, Option<f64>)> {
-    let (ms, stream): (Box<dyn MediaSource>, Option<Arc<StreamBuf>>) = match source {
-        Source::Stream(b) => (Box::new(b.reader()), Some(b.clone())),
-        Source::File(p) => (Box::new(std::fs::File::open(p)?), None),
+    fn probe(ms: Box<dyn MediaSource>) -> symphonia::core::errors::Result<Box<dyn FormatReader>> {
+        let mss = MediaSourceStream::new(ms, Default::default());
+        let mut hint = Hint::new();
+        hint.with_extension("m4a");
+        let probed = symphonia::default::get_probe().format(
+            &hint,
+            mss,
+            &FormatOptions { enable_gapless: true, ..Default::default() },
+            &MetadataOptions::default(),
+        )?;
+        Ok(probed.format)
+    }
+    let (format, stream) = match source {
+        Source::Stream(b) => {
+            // Apertura "in avanti" (si ferma al primo frammento): parte appena arrivano i
+            // primi KB invece di aspettare tutto il file. Dopo, seek di nuovo permesso.
+            let r = b.reader();
+            let flag = r.seekable_flag();
+            flag.store(false, Ordering::SeqCst);
+            let f = match probe(Box::new(r)) {
+                Ok(f) => {
+                    flag.store(true, Ordering::SeqCst);
+                    f
+                }
+                Err(e) if !b.is_cancelled() && b.error().is_none() => {
+                    // es. moov in fondo al file: serve la scansione completa
+                    log::info!("apertura progressiva fallita ({e}): scansione completa");
+                    probe(Box::new(b.reader()))?
+                }
+                Err(e) => return Err(e.into()),
+            };
+            (f, Some(b.clone()))
+        }
+        Source::File(p) => (probe(Box::new(std::fs::File::open(p)?))?, None),
     };
-    let mss = MediaSourceStream::new(ms, Default::default());
-    let mut hint = Hint::new();
-    hint.with_extension("m4a");
-    let probed = symphonia::default::get_probe().format(
-        &hint,
-        mss,
-        &FormatOptions { enable_gapless: true, ..Default::default() },
-        &MetadataOptions::default(),
-    )?;
-    let format = probed.format;
     let tr = format
         .tracks()
         .iter()
@@ -561,6 +592,9 @@ struct DecoderThread {
     started_sent: u64,
     tmp: Vec<f32>,
     quit: bool,
+    /// Punto da cui ripartire dopo la ricostruzione dell'uscita (cambio dispositivo).
+    resume: Option<(u64, f64)>,
+    last_dev_check: Instant,
 }
 
 impl DecoderThread {
@@ -579,22 +613,38 @@ impl DecoderThread {
             started_sent: 0,
             tmp: Vec::with_capacity(16384),
             quit: false,
+            resume: None,
+            last_dev_check: Instant::now(),
+        }
+    }
+
+    /// Le altre app seguono il dispositivo predefinito (es. cuffie appena collegate):
+    /// cpal invece resta sul vecchio finché questo esiste ancora. Controllo ogni secondo.
+    fn check_default_device(&mut self) {
+        if self.last_dev_check.elapsed() < Duration::from_secs(1) {
+            return;
+        }
+        self.last_dev_check = Instant::now();
+        let Some(o) = self.out.as_ref() else { return };
+        if let Some(name) = default_device_name() {
+            if name != o.dev_name {
+                log::info!("dispositivo predefinito cambiato: {} → {}", o.dev_name, name);
+                self.sh.device_lost.store(true, Ordering::SeqCst);
+            }
         }
     }
 
     fn ensure_output(&mut self) -> bool {
         if self.sh.device_lost.swap(false, Ordering::SeqCst) {
             log::info!("dispositivo audio cambiato: ricostruisco l'uscita");
+            // punto udibile attuale: il nuovo flusso riparte da qui
+            if self.resume.is_none() {
+                self.resume = position_of(&self.sh);
+            }
+            self.set_stream_playing(false);
             self.out = None;
             self.prod = None;
-            // riparte dal punto attuale
-            if let Some((key, pos)) = position_of(&self.sh) {
-                if let Some(cur) = self.cur.as_mut() {
-                    if cur.key == key {
-                        let _ = cur.seek(pos);
-                    }
-                }
-            }
+            *self.sh.cons.lock() = None;
         }
         if self.out.is_some() {
             return true;
@@ -605,17 +655,29 @@ impl DecoderThread {
                 self.out = Some(o);
                 self.prod = Some(p);
                 self.pending.clear();
+                self.last_dev_check = Instant::now();
                 let c = self.sh.consumed.load(Ordering::SeqCst);
                 self.produced = c;
+                let resume = self.resume.take();
                 // resampler del brano corrente per il nuovo rate
                 if let Some(cur) = self.cur.as_mut() {
                     cur.resampler = make_resampler(cur.src_rate, new_rate).ok().flatten();
                     cur.skip_out = cur.resampler.as_ref().map(|r| r.output_delay()).unwrap_or(0);
                     let mut segs = self.sh.segs.lock();
-                    if let Some((_, pos)) = segs.back().map(|s| (s.key, s.base)) {
-                        segs.clear();
-                        segs.push_back(Seg { start: c, key: cur.key, base: pos });
+                    segs.clear();
+                    match resume {
+                        Some((key, pos)) if key == cur.key => {
+                            let actual = cur.seek(pos);
+                            segs.push_back(Seg { start: c, key, base: actual });
+                        }
+                        // il brano udibile era già finito di decodificare: si prosegue col corrente
+                        _ => {
+                            let actual = cur.seek(0.0);
+                            segs.push_back(Seg { start: c, key: cur.key, base: actual });
+                        }
                     }
+                } else {
+                    self.sh.segs.lock().clear();
                 }
                 true
             }
@@ -630,9 +692,15 @@ impl DecoderThread {
         use cpal::traits::StreamTrait;
         if let Some(o) = self.out.as_mut() {
             if o.playing != on {
-                let r = if on { o.stream.play().is_ok() } else { o.stream.pause().is_ok() };
-                if r {
-                    o.playing = on;
+                let r = if on { o.stream.play().map_err(|e| e.to_string()) } else { o.stream.pause().map_err(|e| e.to_string()) };
+                match r {
+                    Ok(()) => o.playing = on,
+                    Err(e) if on => {
+                        // es. cuffie collegate/scollegate mentre era in pausa: dispositivo non più valido
+                        log::warn!("avvio uscita audio fallito: {e}");
+                        self.sh.device_lost.store(true, Ordering::SeqCst);
+                    }
+                    Err(_) => {}
                 }
             }
         }
@@ -757,6 +825,7 @@ impl DecoderThread {
                 return;
             }
 
+            self.check_default_device();
             if self.sh.device_lost.load(Ordering::SeqCst) {
                 self.ensure_output();
             }

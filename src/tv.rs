@@ -243,6 +243,7 @@ pub fn run(data: PathBuf) -> anyhow::Result<()> {
     let audio_dir = data.join("cache").join("audio");
     std::fs::create_dir_all(&img_dir)?;
     std::fs::create_dir_all(&audio_dir)?;
+    crate::audio::stream::set_spill_dir(data.join("cache").join("tmp"));
     {
         let (a, i) = (audio_dir.clone(), img_dir.clone());
         std::thread::spawn(move || {
@@ -2339,6 +2340,9 @@ impl TvCtl {
                     break;
                 }
                 std::thread::sleep(Duration::from_millis(300));
+            }
+            if buf.is_large() {
+                return;
             }
             let Some(data) = buf.snapshot() else { return };
             let tmp = dir.join(format!("{id}.part"));

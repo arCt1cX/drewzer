@@ -264,6 +264,7 @@ pub fn run() -> anyhow::Result<()> {
     for d in [&img_dir, &audio_dir, &dl_dir] {
         std::fs::create_dir_all(d)?;
     }
+    crate::audio::stream::set_spill_dir(data.join("cache").join("tmp"));
     // pulizia cache in background
     {
         let (a, i) = (audio_dir.clone(), img_dir.clone());
@@ -2356,6 +2357,10 @@ impl Ctl {
                 }
                 std::thread::sleep(Duration::from_millis(250));
             }
+            // mix di ore: non riempire la cache (1.5 GB) né decodificare tutto per la forma d'onda
+            if buf.is_large() {
+                return;
+            }
             let Some(data) = buf.snapshot() else { return };
             let tmp = dir.join(format!("{id}.part"));
             if std::fs::write(&tmp, &data).is_ok() {
@@ -2369,6 +2374,9 @@ impl Ctl {
 
     fn compute_waveform_file(self: &Rc<Self>, id: String, p: PathBuf) {
         std::thread::spawn(move || {
+            if std::fs::metadata(&p).map(|m| m.len() > crate::audio::stream::LARGE).unwrap_or(true) {
+                return;
+            }
             if let Ok(data) = std::fs::read(&p) {
                 if let Some(peaks) = engine::compute_peaks(data, 120) {
                     ui(move |c| c.set_waveform(&id, peaks));
@@ -3170,8 +3178,8 @@ impl Ctl {
                     let info = svc.yt.stream(&id).await?;
                     let buf = StreamBuf::new(info.size);
                     svc.yt.inner.fill(&info.url, buf.clone()).await;
-                    let data = buf.snapshot().ok_or_else(|| anyhow::anyhow!("download incompleto"))?;
-                    tokio::fs::write(&dest, &data).await?;
+                    let (b, d) = (buf.clone(), dest.clone());
+                    tokio::task::spawn_blocking(move || b.save_to(&d)).await??;
                 }
                 Ok(tokio::fs::metadata(&dest).await.map(|m| m.len()).unwrap_or(0))
             }
