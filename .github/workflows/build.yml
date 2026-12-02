@@ -65,6 +65,8 @@ jobs:
           export ANDROID_NDK_ROOT="$NDK" ANDROID_NDK="$NDK" ANDROID_NDK_HOME="$NDK"
           LLVM="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
           CLANG_INC=$(ls -d "$LLVM"/lib/clang/*/include | head -n1)
+          # bindgen deve usare gli header del clang del NDK, non quelli del clang di sistema
+          export CLANG_PATH="$LLVM/bin/clang"
           export BINDGEN_EXTRA_CLANG_ARGS="--sysroot=$LLVM/sysroot -isystem $CLANG_INC"
           echo "NDK: $NDK"
           # firma: sempre la stessa chiave, altrimenti la TV rifiuta gli aggiornamenti
