@@ -667,7 +667,7 @@ const player = {
   queue: [], pos: -1, shuffle: false, repeatOne: false, open: false, radioFor: "", pane: "song", lyr: null, lyrFor: "", gen: 0,
   cur() { return this.queue[this.pos]; },
 
-  play(list, i) { this.queue = list.map(slim); this.pos = Math.max(0, i); this.radioFor = ""; this.start(); },
+  play(list, i) { this.queue = list.map(slim); this.pos = Math.max(0, i); this.radioFor = ""; this.blockedTries = 0; this.start(); },
   playShuffled(list) { this.shuffle = true; this.queue = shuffled(list.map(slim)); this.pos = 0; this.radioFor = ""; this.start(); this.ui(); },
   playNext(t) { if (!this.cur()) return this.play([t], 0); this.queue.splice(this.pos + 1, 0, slim(t)); toast("Riproduco dopo questo brano"); this.renderQueue(); },
   enqueue(t) { if (!this.cur()) return this.play([t], 0); this.queue.push(slim(t)); toast("Aggiunto alla coda"); this.renderQueue(); },
@@ -699,11 +699,23 @@ const player = {
     } catch (e) {
       if (gen !== this.gen) return;
       if (e.blocked) {
-        // inutile saltare: falliscono tutti i brani finché il blocco non passa
+        // inutile saltare: falliscono tutti i brani finché il blocco non passa.
+        // Riprova da solo lo stesso brano, aspettando sempre un po' di più (circa 2 minuti in tutto).
+        const waits = [4, 8, 15, 25, 35, 45];
+        const n = this.blockedTries || 0;
         au.pause();
-        this.retryOnPlay = true;
         this.ui();
-        toast("YouTube sta bloccando il server: riprova tra poco con ▶");
+        if (n < waits.length) {
+          this.blockedTries = n + 1;
+          toast(`YouTube non risponde, riprovo tra ${waits[n]} s…`);
+          this.retryOnPlay = true;
+          clearTimeout(this.blockedTimer);
+          this.blockedTimer = setTimeout(() => { if (gen === this.gen) { urlCache.delete(t.id); this.start(); } }, waits[n] * 1000);
+        } else {
+          this.blockedTries = 0;
+          this.retryOnPlay = true;
+          toast("YouTube non risponde ancora: tocca ▶ per riprovare");
+        }
         return;
       }
       this.fallback(gen);
@@ -778,7 +790,7 @@ const player = {
   },
   toggle() {
     if (!this.cur()) return;
-    if (au.paused && this.retryOnPlay) { this.retryOnPlay = false; urlCache.clear(); this.start(); return; }
+    if (au.paused && this.retryOnPlay) { this.retryOnPlay = false; clearTimeout(this.blockedTimer); urlCache.clear(); this.start(); return; }
     au.paused ? au.play() : au.pause();
   },
   setEnd(m) { lib.settings.endMode = m; save("settings"); this.ui(); toast({ restart: "A fine coda: ricomincia", similar: "A fine coda: brani simili", stop: "A fine coda: fermati" }[m]); if (m === "similar") this.maybeRadio(false); },
@@ -912,7 +924,7 @@ au.addEventListener("error", () => {
   if (!player.cur() || !player.src || au.src !== player.src) return;
   player.fallback(player.srcGen);
 });
-au.addEventListener("playing", () => { player.fails = 0; player.retryOnPlay = false; player.media(); });
+au.addEventListener("playing", () => { player.fails = 0; player.blockedTries = 0; player.retryOnPlay = false; clearTimeout(player.blockedTimer); player.media(); });
 au.addEventListener("loadedmetadata", () => player.ui());
 let seeking = false;
 au.addEventListener("timeupdate", () => {
