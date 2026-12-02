@@ -1401,7 +1401,17 @@ impl TvCtl {
         let m = Rc::new(VecModel::from(rows));
         self.st.borrow_mut().track_models.push(Rc::downgrade(&m));
         let f = self.st.borrow().d_focus;
+        let local = matches!(d.kind, CardKind::Liked | CardKind::LocalPlaylist | CardKind::Downloads);
+        let empty = if !local || !d.tracks.is_empty() {
+            String::new()
+        } else if d.kind == CardKind::Liked {
+            tr("No songs yet. Hold OK on any song to add it to Favorites.", "Ancora nessun brano. Tieni premuto OK su un brano per aggiungerlo ai Preferiti.").to_string()
+        } else {
+            tr("This playlist is empty.", "Questa playlist è vuota.").to_string()
+        };
         self.tv(|t| {
+            t.set_d_empty(ss(empty));
+            t.set_d_can_save(!local);
             t.set_d_title(ss(&d.title));
             t.set_d_subtitle(ss(&d.subtitle));
             t.set_d_round(d.round);
@@ -1467,7 +1477,8 @@ impl TvCtl {
             }
             K::Right => {
                 if f < 0 {
-                    f = (f - 1).max(-3);
+                    let can_save = !self.st.borrow().detail.as_ref().is_some_and(|d| matches!(d.kind, CardKind::Liked | CardKind::LocalPlaylist | CardKind::Downloads));
+                    f = (f - 1).max(if can_save { -3 } else { -2 });
                 }
             }
             K::Ok => {

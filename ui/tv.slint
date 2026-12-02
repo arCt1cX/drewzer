@@ -41,6 +41,8 @@ export global Tv {
     in property <[TrackRow]> d-tracks;
     // -1..-3 = pulsanti (Riproduci, Casuale, Salva), 0.. = brano
     in property <int> d-focus: -1;
+    in property <string> d-empty;
+    in property <bool> d-can-save: true;
 
     // riproduzione
     in property <bool> has-track;
@@ -491,8 +493,9 @@ component DetailScreen inherits Rectangle {
                     padding-top: 12 * Tv.u;
                     for b[i] in [@tr("Play"), @tr("Shuffle"), @tr("Save as playlist")]: Rectangle {
                         property <bool> f: Tv.d-focus == -1 - i && !Tv.rail-focus;
+                        visible: i < 2 || Tv.d-can-save;
+                        width: self.visible ? bt.preferred-width + 60 * Tv.u : 0;
                         height: 66 * Tv.u;
-                        width: bt.preferred-width + 60 * Tv.u;
                         border-radius: 33 * Tv.u;
                         background: f ? Theme.text : i == 0 ? Theme.accent : Theme.surface2;
                         bt := Text {
@@ -506,6 +509,15 @@ component DetailScreen inherits Rectangle {
                     }
                 }
             }
+        }
+        if Tv.d-empty != "": Text {
+            x: 0;
+            y: 360 * Tv.u;
+            width: parent.width;
+            text: Tv.d-empty;
+            font-size: 28 * Tv.u;
+            color: Theme.muted;
+            wrap: word-wrap;
         }
         for t[i] in Tv.d-tracks: trow := Rectangle {
             property <bool> f: Tv.d-focus == i && !Tv.rail-focus;
