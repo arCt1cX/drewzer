@@ -448,6 +448,20 @@ impl TvCtl {
         if k == K::Ok {
             if pressed {
                 if rep {
+                    // la ripetizione automatica del telecomando (~400 ms) vale già come "tenuto premuto"
+                    let fire = {
+                        let mut st = self.st.borrow_mut();
+                        let f = st.ok_down && !st.ok_long_fired;
+                        if f {
+                            st.ok_long_fired = true;
+                            st.ok_timer = None;
+                        }
+                        f
+                    };
+                    if fire {
+                        self.tv(|t| t.set_holding(false));
+                        self.dispatch(K::Long, false);
+                    }
                     return true;
                 }
                 if self.wake() {
