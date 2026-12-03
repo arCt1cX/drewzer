@@ -355,6 +355,10 @@ impl Ctl {
                 eq_gains[i] = v.parse().unwrap_or(0.0);
             }
         }
+        // un preset scelto segue i suoi valori attuali (se in un aggiornamento cambiano)
+        if let Some(p) = usize::try_from(eq_preset).ok().and_then(|i| PRESETS.get(i)) {
+            eq_gains = p.gains;
+        }
         eng.set_volume(volume);
         eng.set_eq(if eq_enabled { eq_gains } else { [0.0; 10] });
 

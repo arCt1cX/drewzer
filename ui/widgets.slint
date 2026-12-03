@@ -242,7 +242,7 @@ export component HSlider inherits Rectangle {
     }
 }
 
-/// Slider verticale per l'equalizzatore (-12..+12 dB).
+/// Slider verticale per l'equalizzatore (-15..+15 dB).
 export component EqBand inherits VerticalLayout {
     in property <float> value;
     in property <string> label;
@@ -258,7 +258,8 @@ export component EqBand inherits VerticalLayout {
     track := Rectangle {
         min-height: 160px;
         vertical-stretch: 1;
-        property <float> frac: (12 - root.value) / 24;
+        // ±15 dB: tenere allineato con MAX_DB in src/audio/eq.rs
+        property <float> frac: (15 - root.value) / 30;
         Rectangle {
             width: 4px;
             x: (parent.width - self.width) / 2;
@@ -294,7 +295,7 @@ export component EqBand inherits VerticalLayout {
         eta := TouchArea {
             mouse-cursor: pointer;
             function set-from(py: length) {
-                root.changed(clamp(12 - (py / track.height) * 24, -12, 12));
+                root.changed(clamp(15 - (py / track.height) * 30, -15, 15));
             }
             pointer-event(e) => {
                 if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
@@ -308,7 +309,7 @@ export component EqBand inherits VerticalLayout {
             }
             double-clicked => { root.changed(0); }
             scroll-event(e) => {
-                root.changed(clamp(root.value + (e.delta-y > 0 ? 0.5 : -0.5), -12, 12));
+                root.changed(clamp(root.value + (e.delta-y > 0 ? 0.5 : -0.5), -15, 15));
                 accept
             }
         }

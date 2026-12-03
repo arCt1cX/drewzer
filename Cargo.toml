@@ -1,6 +1,6 @@
 [package]
 name = "drewzer"
-version = "0.3.4"
+version = "0.3.5"
 edition = "2024"
 description = "Drewzer - a lightweight, native YouTube Music player for Windows and Google TV"
 license = "GPL-3.0-only"

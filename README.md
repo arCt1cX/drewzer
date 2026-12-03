@@ -55,7 +55,8 @@ Otherwise it goes to `%LOCALAPPDATA%\Drewzer`.
   songs from the same artists, like YouTube autoplay does.
 - **Explore**: moods & genres, Italian charts, trending, new releases.
 - **Offline downloads** of songs, albums and playlists.
-- **10-band equalizer** with presets (Bass boost, Rap/Trap, Vocal, Rock, …) and manual sliders.
+- **10-band equalizer** (±15 dB) with presets (Bass boost, Extreme bass, Rap/Trap, Vocal, Rock, …) and manual
+  sliders. A built-in limiter keeps big boosts loud and clean instead of turning the whole song down.
 - **Real waveform** seek bar computed from the audio.
 - **Accent colors**: purple, blue, aqua, green, pink, orange, red, gold.
 - **English and Italian**: picked automatically from your Windows language, or set it in Settings.
