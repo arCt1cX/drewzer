@@ -45,6 +45,9 @@ Otherwise it goes to `%LOCALAPPDATA%\Drewzer`.
 - **Release years** on songs, albums and in the player.
 - **Media keys** (play/pause, next, previous, stop) and the Windows media overlay with cover art,
   even when the window is closed.
+- **Drewzer-only volume hotkeys**: Ctrl+Alt+↑ / ↓ (also AltGr+↑ / ↓) changes Drewzer's volume by 5%,
+  Ctrl+Alt+M mutes, even inside a fullscreen game with the window closed. Your other apps stay as they are.
+  The tray icon also has a Volume menu and shows the current volume in its tooltip.
 - **When the queue ends**: *Restart*, *Similar songs* (endless radio, like YouTube autoplay) or *Stop*.
   The choice is remembered.
 - **Shuffle, repeat one, radio from any song, queue editing**: move songs up/down, "play next", remove.

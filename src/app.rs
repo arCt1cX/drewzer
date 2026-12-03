@@ -214,6 +214,8 @@ pub struct State {
     eq_preset: i32,
     eq_enabled: bool,
     volume: f32,
+    /// volume da ripristinare togliendo il muto (Ctrl+Alt+M / tray)
+    vol_unmute: f32,
     close_to_tray: bool,
 
     models: Models,
@@ -301,6 +303,9 @@ pub fn run() -> anyhow::Result<()> {
 
     ctl.create_tray();
     ctl.create_media_keys();
+    if !testing {
+        ctl.create_hotkeys();
+    }
     ctl.show_window();
     ctl.start_timer();
     ctl.load_home();
@@ -409,6 +414,7 @@ impl Ctl {
             eq_preset,
             eq_enabled,
             volume,
+            vol_unmute: if volume > 0.0 { volume } else { 0.5 },
             close_to_tray,
             models: Models::default(),
             rng: Rng::new(),
@@ -587,6 +593,9 @@ impl Ctl {
         t.on_play_pause(|| ui(|c| c.play_pause()));
         t.on_next(|| ui(|c| c.next(true)));
         t.on_prev(|| ui(|c| c.prev()));
+        t.on_volume_step(|d| ui(move |c| c.volume_step(d as f32 / 100.0)));
+        t.on_set_volume(|p| ui(move |c| c.set_volume(p as f32 / 100.0)));
+        t.on_toggle_mute(|| ui(|c| c.toggle_mute()));
         t.on_quit(|| {
             ui(|c| {
                 c.save_state();
@@ -594,8 +603,24 @@ impl Ctl {
                 let _ = slint::quit_event_loop();
             })
         });
+        t.set_volume(self.vol_pct());
         let _ = t.show();
         *self.tray.borrow_mut() = Some(t);
+    }
+
+    /// Ctrl+Alt+↑/↓/M: volume di Drewzer (non quello di Windows) anche dentro un gioco.
+    fn create_hotkeys(self: &Rc<Self>) {
+        sys::global_hotkeys(|k| {
+            ui(move |c| match k {
+                sys::Hotkey::VolumeUp => c.volume_step(0.05),
+                sys::Hotkey::VolumeDown => c.volume_step(-0.05),
+                sys::Hotkey::Mute => c.toggle_mute(),
+            })
+        });
+    }
+
+    fn vol_pct(&self) -> i32 {
+        (self.st.borrow().volume * 100.0).round() as i32
     }
 
     fn create_media_keys(self: &Rc<Self>) {
@@ -2833,9 +2858,34 @@ impl Ctl {
     }
 
     fn set_volume(self: &Rc<Self>, v: f32) {
-        self.st.borrow_mut().volume = v;
+        let v = v.clamp(0.0, 1.0);
+        {
+            let mut st = self.st.borrow_mut();
+            st.volume = v;
+            if v > 0.0 {
+                st.vol_unmute = v;
+            }
+        }
         self.eng.set_volume(v);
         self.with_app(|a| a.set_volume(v));
+        if let Some(t) = self.tray.borrow().as_ref() {
+            t.set_volume(self.vol_pct());
+        }
+    }
+
+    /// Passo di volume a multipli di 5% (scorciatoie e tray).
+    fn volume_step(self: &Rc<Self>, d: f32) {
+        let v = self.st.borrow().volume;
+        // da muto, ↑ riparte da 5% (non dal vecchio volume)
+        self.set_volume(((v + d) * 20.0).round() / 20.0);
+    }
+
+    fn toggle_mute(self: &Rc<Self>) {
+        let (v, back) = {
+            let st = self.st.borrow();
+            (st.volume, st.vol_unmute)
+        };
+        self.set_volume(if v > 0.0 { 0.0 } else { back.max(0.05) });
     }
 
     fn set_shuffle(self: &Rc<Self>, on: bool) {

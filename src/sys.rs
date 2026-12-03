@@ -64,6 +64,47 @@ pub fn mixer_session() -> Option<(f32, bool, f32)> {
     None
 }
 
+/// Scorciatoie globali (funzionano anche con la finestra chiusa e un gioco in primo piano).
+#[derive(Clone, Copy, Debug)]
+pub enum Hotkey {
+    VolumeUp,
+    VolumeDown,
+    Mute,
+}
+
+/// Registra Ctrl+Alt+↑/↓/M (= AltGr+↑/↓/M) su un thread dedicato.
+/// Una combinazione già usata da un'altra app viene solo saltata.
+#[allow(unused_variables)]
+pub fn global_hotkeys(on: impl Fn(Hotkey) + Send + 'static) {
+    #[cfg(windows)]
+    std::thread::Builder::new()
+        .name("drewzer-hotkeys".into())
+        .spawn(move || unsafe {
+            use windows::Win32::UI::Input::KeyboardAndMouse::{MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, VK_DOWN, VK_M, VK_UP};
+            use windows::Win32::UI::WindowsAndMessaging::{GetMessageW, MSG, WM_HOTKEY};
+            let mods = MOD_CONTROL | MOD_ALT;
+            // su/giù senza NOREPEAT: tenendo premuto continua a salire/scendere
+            let keys = [(1, mods, VK_UP, "Ctrl+Alt+Up"), (2, mods, VK_DOWN, "Ctrl+Alt+Down"), (3, mods | MOD_NOREPEAT, VK_M, "Ctrl+Alt+M")];
+            for (id, m, vk, name) in keys {
+                if RegisterHotKey(None, id, m, vk.0 as u32).is_err() {
+                    eprintln!("[hotkeys] {name} già occupata da un'altra app");
+                }
+            }
+            let mut msg = MSG::default();
+            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                if msg.message == WM_HOTKEY {
+                    match msg.wParam.0 {
+                        1 => on(Hotkey::VolumeUp),
+                        2 => on(Hotkey::VolumeDown),
+                        3 => on(Hotkey::Mute),
+                        _ => {}
+                    }
+                }
+            }
+        })
+        .ok();
+}
+
 static LOCALE: std::sync::OnceLock<(String, String)> = std::sync::OnceLock::new();
 
 /// Imposta la lingua del sistema (Android la legge dalla configurazione dell'attività).

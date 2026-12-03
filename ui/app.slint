@@ -16,7 +16,13 @@ export component Tray inherits SystemTrayIcon {
     callback next();
     callback prev();
     callback quit();
-    tooltip: now != "" ? "Drewzer · " + now : "Drewzer";
+    /// volume di Drewzer in % (0 = muto)
+    in property <int> volume;
+    callback volume-step(int);
+    callback set-volume(int);
+    callback toggle-mute();
+    property <string> vol-text: volume == 0 ? @tr("muted") : volume + "%";
+    tooltip: now != "" ? "Drewzer · " + vol-text + " · " + now : "Drewzer · " + vol-text;
     clicked => { root.open(); }
     Menu {
         MenuItem {
@@ -35,6 +41,53 @@ export component Tray inherits SystemTrayIcon {
         MenuItem {
             title: @tr("Previous");
             activated => { root.prev(); }
+        }
+        MenuSeparator { }
+        Menu {
+            title: @tr("Volume") + ": " + root.vol-text;
+            MenuItem {
+                title: @tr("Louder") + "\t(Ctrl+Alt+↑)";
+                activated => { root.volume-step(5); }
+            }
+            MenuItem {
+                title: @tr("Quieter") + "\t(Ctrl+Alt+↓)";
+                activated => { root.volume-step(-5); }
+            }
+            MenuItem {
+                title: (root.volume == 0 ? @tr("Unmute") : @tr("Mute")) + "\t(Ctrl+Alt+M)";
+                activated => { root.toggle-mute(); }
+            }
+            MenuSeparator { }
+            MenuItem {
+                title: "100%";
+                checked: root.volume == 100;
+                activated => { root.set-volume(100); }
+            }
+            MenuItem {
+                title: "75%";
+                checked: root.volume == 75;
+                activated => { root.set-volume(75); }
+            }
+            MenuItem {
+                title: "50%";
+                checked: root.volume == 50;
+                activated => { root.set-volume(50); }
+            }
+            MenuItem {
+                title: "30%";
+                checked: root.volume == 30;
+                activated => { root.set-volume(30); }
+            }
+            MenuItem {
+                title: "20%";
+                checked: root.volume == 20;
+                activated => { root.set-volume(20); }
+            }
+            MenuItem {
+                title: "10%";
+                checked: root.volume == 10;
+                activated => { root.set-volume(10); }
+            }
         }
         MenuSeparator { }
         MenuItem {

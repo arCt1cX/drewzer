@@ -382,3 +382,21 @@ msgstr "Tasti multimediali"
 
 msgid "Play/pause, next and previous work everywhere"
 msgstr "Play/pausa, avanti e indietro funzionano ovunque"
+
+msgid "muted"
+msgstr "muto"
+
+msgid "Volume"
+msgstr "Volume"
+
+msgid "Louder"
+msgstr "Alza"
+
+msgid "Quieter"
+msgstr "Abbassa"
+
+msgid "Mute"
+msgstr "Muto"
+
+msgid "Unmute"
+msgstr "Togli muto"
