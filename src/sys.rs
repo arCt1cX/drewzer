@@ -72,37 +72,80 @@ pub enum Hotkey {
     Mute,
 }
 
-/// Registra Ctrl+Alt+↑/↓/M (= AltGr+↑/↓/M) su un thread dedicato.
-/// Una combinazione già usata da un'altra app viene solo saltata.
+#[cfg(windows)]
+static HOTKEY_CB: std::sync::OnceLock<Box<dyn Fn(Hotkey) + Send + Sync>> = std::sync::OnceLock::new();
+#[cfg(windows)]
+static M_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Ctrl+Alt+↑/↓/M (= AltGr+↑/↓/M) con un hook di tastiera a basso livello.
+/// Non `RegisterHotKey`: i giochi che leggono la tastiera in raw input con
+/// RIDEV_NOHOTKEYS (es. League of Legends) le bloccano mentre sono in primo piano;
+/// l'hook vede i tasti prima del gioco (come il push-to-talk di Discord).
+/// La combinazione viene "mangiata": il gioco non riceve la freccia.
 #[allow(unused_variables)]
-pub fn global_hotkeys(on: impl Fn(Hotkey) + Send + 'static) {
+pub fn global_hotkeys(on: impl Fn(Hotkey) + Send + Sync + 'static) {
     #[cfg(windows)]
-    std::thread::Builder::new()
-        .name("drewzer-hotkeys".into())
-        .spawn(move || unsafe {
-            use windows::Win32::UI::Input::KeyboardAndMouse::{MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, VK_DOWN, VK_M, VK_UP};
-            use windows::Win32::UI::WindowsAndMessaging::{GetMessageW, MSG, WM_HOTKEY};
-            let mods = MOD_CONTROL | MOD_ALT;
-            // su/giù senza NOREPEAT: tenendo premuto continua a salire/scendere
-            let keys = [(1, mods, VK_UP, "Ctrl+Alt+Up"), (2, mods, VK_DOWN, "Ctrl+Alt+Down"), (3, mods | MOD_NOREPEAT, VK_M, "Ctrl+Alt+M")];
-            for (id, m, vk, name) in keys {
-                if RegisterHotKey(None, id, m, vk.0 as u32).is_err() {
-                    eprintln!("[hotkeys] {name} già occupata da un'altra app");
+    {
+        if HOTKEY_CB.set(Box::new(on)).is_err() {
+            return;
+        }
+        std::thread::Builder::new()
+            .name("drewzer-hotkeys".into())
+            .spawn(|| unsafe {
+                use windows::Win32::Foundation::HINSTANCE;
+                use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+                use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, GetMessageW, MSG, SetWindowsHookExW, TranslateMessage, WH_KEYBOARD_LL};
+                let hmod = GetModuleHandleW(windows::core::PCWSTR::null()).ok().map(|h| HINSTANCE(h.0));
+                if let Err(e) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(kb_hook), hmod, 0) {
+                    eprintln!("[hotkeys] hook tastiera non installato: {e}");
+                    return;
                 }
+                // l'hook gira dentro questo ciclo di messaggi
+                let mut msg = MSG::default();
+                while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            })
+            .ok();
+    }
+}
+
+#[cfg(windows)]
+unsafe extern "system" fn kb_hook(code: i32, wp: windows::Win32::Foundation::WPARAM, lp: windows::Win32::Foundation::LPARAM) -> windows::Win32::Foundation::LRESULT {
+    use std::sync::atomic::Ordering;
+    use windows::Win32::Foundation::LRESULT;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_DOWN, VK_M, VK_MENU, VK_UP};
+    use windows::Win32::UI::WindowsAndMessaging::{CallNextHookEx, KBDLLHOOKSTRUCT, LLKHF_UP, WM_KEYDOWN, WM_SYSKEYDOWN};
+    unsafe {
+        if code >= 0 {
+            let k = &*(lp.0 as *const KBDLLHOOKSTRUCT);
+            let down = (wp.0 as u32 == WM_KEYDOWN || wp.0 as u32 == WM_SYSKEYDOWN) && !k.flags.contains(LLKHF_UP);
+            let vk = k.vkCode as u16;
+            if vk == VK_M.0 && !down {
+                M_HELD.store(false, Ordering::Relaxed);
             }
-            let mut msg = MSG::default();
-            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-                if msg.message == WM_HOTKEY {
-                    match msg.wParam.0 {
-                        1 => on(Hotkey::VolumeUp),
-                        2 => on(Hotkey::VolumeDown),
-                        3 => on(Hotkey::Mute),
-                        _ => {}
+            let pressed = |v: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) as u16 & 0x8000 != 0;
+            if [VK_UP.0, VK_DOWN.0, VK_M.0].contains(&vk) && pressed(VK_CONTROL) && pressed(VK_MENU) {
+                if down {
+                    let hk = if vk == VK_UP.0 {
+                        Some(Hotkey::VolumeUp)
+                    } else if vk == VK_DOWN.0 {
+                        Some(Hotkey::VolumeDown)
+                    } else if !M_HELD.swap(true, Ordering::Relaxed) {
+                        Some(Hotkey::Mute) // tenendo premuto M non alterna di continuo
+                    } else {
+                        None
+                    };
+                    if let (Some(hk), Some(cb)) = (hk, HOTKEY_CB.get()) {
+                        cb(hk);
                     }
                 }
+                return LRESULT(1);
             }
-        })
-        .ok();
+        }
+        CallNextHookEx(None, code, wp, lp)
+    }
 }
 
 static LOCALE: std::sync::OnceLock<(String, String)> = std::sync::OnceLock::new();
