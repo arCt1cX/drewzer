@@ -46,15 +46,15 @@ export component Tray inherits SystemTrayIcon {
         Menu {
             title: @tr("Volume") + ": " + root.vol-text;
             MenuItem {
-                title: @tr("Louder") + "\t(Ctrl+Alt+↑)";
+                title: @tr("Louder") + "   (Ctrl+Alt+↑)";
                 activated => { root.volume-step(5); }
             }
             MenuItem {
-                title: @tr("Quieter") + "\t(Ctrl+Alt+↓)";
+                title: @tr("Quieter") + "   (Ctrl+Alt+↓)";
                 activated => { root.volume-step(-5); }
             }
             MenuItem {
-                title: (root.volume == 0 ? @tr("Unmute") : @tr("Mute")) + "\t(Ctrl+Alt+M)";
+                title: (root.volume == 0 ? @tr("Unmute") : @tr("Mute")) + "   (Ctrl+Alt+M)";
                 activated => { root.toggle-mute(); }
             }
             MenuSeparator { }
