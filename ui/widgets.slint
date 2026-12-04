@@ -355,6 +355,86 @@ component MenuEntry inherits Rectangle {
     }
 }
 
+/// Bottone "aggiungi a playlist" con il suo menu (per il brano in riproduzione,
+/// anche se arriva dalla radio di fine coda).
+export component PlaylistPicker inherits Rectangle {
+    in property <string> track-id;
+    in property <length> size: 40px;
+    in property <length> icon-size: 20px;
+    /// apre il menu verso l'alto (mini player in fondo alla finestra)
+    in property <bool> up;
+    property <length> list-h: min(App.pick-playlists.length, 7) * 36px;
+    property <length> menu-h: 12px + 28px + root.list-h + (App.pick-playlists.length > 0 ? 9px : 0px) + 36px;
+    width: root.size;
+    height: root.size;
+    IconButton {
+        size: root.size;
+        icon: @image-url("icons/playlist-add.svg");
+        icon-size: root.icon-size;
+        enabled: root.track-id != "";
+        clicked => { menu.show(); }
+    }
+    menu := PopupWindow {
+        x: root.size / 2 - 120px;
+        y: root.up ? -root.menu-h - 6px : root.size + 4px;
+        width: 240px;
+        height: root.menu-h;
+        close-policy: close-on-click-outside;
+        Rectangle {
+            border-radius: 12px;
+            background: Theme.surface2;
+            border-width: 1px;
+            border-color: Theme.line;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #000a;
+            VerticalLayout {
+                padding: 6px;
+                spacing: 0px;
+                Text {
+                    text: @tr("ADD TO PLAYLIST");
+                    font-size: 10.5px;
+                    font-weight: 700;
+                    color: Theme.faint;
+                    height: 28px;
+                    vertical-alignment: center;
+                    horizontal-alignment: left;
+                }
+                if App.pick-playlists.length > 0: Flickable {
+                    height: root.list-h;
+                    VerticalLayout {
+                        spacing: 0px;
+                        for p in App.pick-playlists: MenuEntry {
+                            text: p.name;
+                            icon: @image-url("icons/playlist-add.svg");
+                            clicked => {
+                                App.add-to-playlist(root.track-id, p.id);
+                                menu.close();
+                            }
+                        }
+                    }
+                }
+                if App.pick-playlists.length > 0: Rectangle {
+                    height: 9px;
+                    Rectangle {
+                        y: 4px;
+                        height: 1px;
+                        background: Theme.line;
+                    }
+                }
+                MenuEntry {
+                    text: @tr("New playlist…");
+                    icon: @image-url("icons/plus.svg");
+                    clicked => {
+                        menu.close();
+                        App.dialog-track = root.track-id;
+                        App.dialog-open = true;
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Riga brano: click = riproduci; cuore; menu "…" con tutte le azioni.
 export component TrackItem inherits Rectangle {
     in property <TrackRow> trk;

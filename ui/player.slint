@@ -1,5 +1,5 @@
 import { Theme, App, TrackRow, LyricRow } from "theme.slint";
-import { IconButton, Cover, Spinner, Segmented, HSlider, Waveform } from "widgets.slint";
+import { IconButton, Cover, Spinner, Segmented, HSlider, Waveform, PlaylistPicker } from "widgets.slint";
 
 component LinkText inherits Text {
     callback clicked();
@@ -145,6 +145,12 @@ export component MiniPlayer inherits Rectangle {
                 active: App.np-liked;
                 tint: App.np-liked ? Theme.accent : Theme.muted;
                 clicked => { App.np-like(); }
+            }
+            PlaylistPicker {
+                y: (parent.height - self.height) / 2;
+                track-id: App.np-id;
+                icon-size: 18px;
+                up: true;
             }
         }
         // centro: controlli + forma d'onda
@@ -509,6 +515,11 @@ export component PlayerView inherits Rectangle {
                                 active: App.np-liked;
                                 tint: App.np-liked ? Theme.accent : Theme.muted;
                                 clicked => { App.np-like(); }
+                            }
+                            PlaylistPicker {
+                                y: 6px;
+                                track-id: App.np-id;
+                                icon-size: 21px;
                             }
                         }
                         VerticalLayout {
