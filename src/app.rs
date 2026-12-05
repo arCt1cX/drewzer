@@ -1,8 +1,4 @@
-//! Controller: colleg            19 => self.with_app(|a| a.set_player_open(false)),
-            20 => self.nav_page(2),
-            21 => self.nav_page(3),
-            22 => self.nav_page(5),
-            24 => { UI (Slint), motore audio, YouTube Music, libreria e testi.
+//! Controller: collega UI (Slint), motore audio, YouTube Music, libreria e testi.
 //! Vive sul thread della UI; il lavoro di rete gira su tokio e torna qui con `ui()`.
 
 use crate::audio::engine::{self, Engine, Event, Source};
