@@ -1,0 +1,237 @@
+package com.drewzer.app;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.media.MediaMetadata;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.PowerManager;
+
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+
+/**
+ * Riproduzione in background per Drewzer sul telefono.
+ *
+ * L'audio lo fa il motore Rust; questo servizio in primo piano tiene vivo il processo a
+ * schermo spento e mostra i comandi (notifica, schermata di blocco, cuffie Bluetooth).
+ * Rust chiama {@link #update} a ogni cambio di brano o di stato; i tasti tornano a Rust
+ * con {@link #nativeCommand} (registrato da Rust con RegisterNatives).
+ */
+public class PlaybackService extends Service {
+    public static final int CMD_PLAY = 1, CMD_PAUSE = 2, CMD_NEXT = 3, CMD_PREV = 4, CMD_SEEK = 5, CMD_TOGGLE = 6;
+
+    private static final String CHANNEL = "playback";
+    private static final int NOTIF_ID = 1;
+    private static final String ACTION = "com.drewzer.app.CMD";
+
+    static native void nativeCommand(int cmd, long arg);
+
+    private static PlaybackService instance;
+    private static final Handler main = new Handler(Looper.getMainLooper());
+
+    // ultimo stato ricevuto da Rust (il servizio può nascere dopo)
+    private static String sTitle = "", sArtist = "", sAlbum = "", sCover = "";
+    private static boolean sPlaying;
+    private static long sPos, sDur;
+    private static Bitmap sArt;
+    private static String sArtFor = "";
+
+    private MediaSession session;
+    private PowerManager.WakeLock wake;
+    private boolean foreground;
+
+    /** Da Rust (qualsiasi thread): stato del brano in riproduzione. */
+    public static void update(final Context ctx, final String title, final String artist, final String album,
+                              final String cover, final boolean playing, final long posMs, final long durMs) {
+        main.post(new Runnable() {
+            public void run() {
+                sTitle = title; sArtist = artist; sAlbum = album; sPlaying = playing; sPos = posMs; sDur = durMs;
+                if (!cover.equals(sCover)) {
+                    sCover = cover;
+                    loadArt(cover);
+                }
+                if (instance != null) {
+                    instance.refresh();
+                } else if (playing) {
+                    Intent i = new Intent(ctx, PlaybackService.class);
+                    if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i); else ctx.startService(i);
+                }
+            }
+        });
+    }
+
+    /** Da Rust: niente più da riprodurre, togli la notifica. */
+    public static void stop() {
+        main.post(new Runnable() {
+            public void run() {
+                if (instance != null) instance.stopSelf();
+            }
+        });
+    }
+
+    private static void loadArt(final String url) {
+        if (url == null || url.isEmpty()) { sArt = null; return; }
+        new Thread(new Runnable() {
+            public void run() {
+                Bitmap b = null;
+                try {
+                    HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                    c.setConnectTimeout(8000);
+                    c.setReadTimeout(8000);
+                    InputStream in = c.getInputStream();
+                    b = BitmapFactory.decodeStream(in);
+                    in.close();
+                } catch (Exception e) {
+                    b = null;
+                }
+                final Bitmap fb = b;
+                main.post(new Runnable() {
+                    public void run() {
+                        if (!url.equals(sCover)) return;
+                        sArt = fb;
+                        sArtFor = url;
+                        if (instance != null) instance.refresh();
+                    }
+                });
+            }
+        }, "drewzer-art").start();
+    }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        instance = this;
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(CHANNEL) == null) {
+            NotificationChannel ch = new NotificationChannel(CHANNEL, "Riproduzione", NotificationManager.IMPORTANCE_LOW);
+            ch.setShowBadge(false);
+            nm.createNotificationChannel(ch);
+        }
+        session = new MediaSession(this, "Drewzer");
+        session.setCallback(new MediaSession.Callback() {
+            @Override public void onPlay() { send(CMD_PLAY, 0); }
+            @Override public void onPause() { send(CMD_PAUSE, 0); }
+            @Override public void onSkipToNext() { send(CMD_NEXT, 0); }
+            @Override public void onSkipToPrevious() { send(CMD_PREV, 0); }
+            @Override public void onSeekTo(long pos) { send(CMD_SEEK, pos); }
+            @Override public void onStop() { send(CMD_PAUSE, 0); }
+        });
+        Intent launch = getPackageManager().getLaunchIntentForPackage(getPackageName());
+        if (launch != null) {
+            session.setSessionActivity(PendingIntent.getActivity(this, 0, launch, PendingIntent.FLAG_IMMUTABLE));
+        }
+        session.setActive(true);
+        PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+        wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "drewzer:playback");
+        wake.setReferenceCounted(false);
+    }
+
+    private static void send(int cmd, long arg) {
+        try {
+            nativeCommand(cmd, arg);
+        } catch (Throwable t) {
+            // libreria non ancora pronta
+        }
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && ACTION.equals(intent.getAction())) {
+            send(intent.getIntExtra("cmd", 0), 0);
+        }
+        refresh();
+        return START_NOT_STICKY;
+    }
+
+    private PendingIntent action(int cmd) {
+        Intent i = new Intent(this, PlaybackService.class).setAction(ACTION).putExtra("cmd", cmd);
+        return PendingIntent.getService(this, cmd, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    void refresh() {
+        MediaMetadata.Builder md = new MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE, sTitle)
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, sArtist)
+                .putString(MediaMetadata.METADATA_KEY_ALBUM, sAlbum)
+                .putLong(MediaMetadata.METADATA_KEY_DURATION, sDur);
+        if (sArt != null && sCover.equals(sArtFor)) md.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, sArt);
+        session.setMetadata(md.build());
+        session.setPlaybackState(new PlaybackState.Builder()
+                .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
+                        | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_SEEK_TO)
+                .setState(sPlaying ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, sPos, sPlaying ? 1f : 0f)
+                .build());
+
+        Notification.Builder nb = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, CHANNEL) : new Notification.Builder(this);
+        nb.setSmallIcon(getApplicationInfo().icon)
+                .setContentTitle(sTitle)
+                .setContentText(sArtist)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setOngoing(sPlaying)
+                .setShowWhen(false)
+                .setContentIntent(session.getController().getSessionActivity())
+                .addAction(new Notification.Action.Builder(android.R.drawable.ic_media_previous, "Precedente", action(CMD_PREV)).build())
+                .addAction(sPlaying
+                        ? new Notification.Action.Builder(android.R.drawable.ic_media_pause, "Pausa", action(CMD_PAUSE)).build()
+                        : new Notification.Action.Builder(android.R.drawable.ic_media_play, "Riproduci", action(CMD_PLAY)).build())
+                .addAction(new Notification.Action.Builder(android.R.drawable.ic_media_next, "Successivo", action(CMD_NEXT)).build())
+                .setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken()).setShowActionsInCompactView(0, 1, 2));
+        if (sArt != null && sCover.equals(sArtFor)) nb.setLargeIcon(sArt);
+        Notification n = nb.build();
+
+        if (sPlaying) {
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+            } else {
+                startForeground(NOTIF_ID, n);
+            }
+            foreground = true;
+            if (!wake.isHeld()) wake.acquire();
+        } else {
+            // in pausa: la notifica resta (si può riprendere) ma il sistema può chiudere il servizio
+            if (foreground) {
+                stopForeground(false);
+                foreground = false;
+            }
+            ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify(NOTIF_ID, n);
+            if (wake.isHeld()) wake.release();
+        }
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        // app tolta dalle recenti: la musica si ferma con lei
+        stopSelf();
+    }
+
+    @Override
+    public void onDestroy() {
+        instance = null;
+        if (wake != null && wake.isHeld()) wake.release();
+        if (session != null) {
+            session.setActive(false);
+            session.release();
+        }
+        ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).cancel(NOTIF_ID);
+        super.onDestroy();
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+}

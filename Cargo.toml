@@ -15,6 +15,11 @@ crate-type = ["rlib", "cdylib"]
 name = "drewzer"
 path = "src/main.rs"
 
+[features]
+# APK per telefono: backend Android di Slint (disegno su GPU, tastiera di sistema, gesti)
+# al posto della piattaforma a telecomando della TV. Solo per i build Android.
+phone = ["slint/backend-android-activity-06", "slint/renderer-skia", "dep:jni"]
+
 [dependencies]
 ringbuf = "0.4"
 symphonia = { version = "0.5", default-features = false, features = ["aac", "isomp4"] }
@@ -54,6 +59,8 @@ rquickjs = { version = "0.9", features = ["bindgen"] }
 rustypipe = { version = "0.11", default-features = false, features = ["rustls-tls-webpki-roots"] }
 reqwest = { version = "0.12", default-features = false, features = ["stream", "rustls-tls-webpki-roots"] }
 android_logger = "0.14"
+# telefono: chiamate all'Activity (moveTaskToBack)
+jni = { version = "0.21", optional = true }
 
 [build-dependencies]
 slint-build = "1.19"

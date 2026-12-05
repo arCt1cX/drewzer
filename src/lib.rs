@@ -1,4 +1,4 @@
-//! Drewzer — player musicale leggero (YouTube Music) per Windows e Google TV.
+//! Drewzer — player musicale leggero (YouTube Music) per Windows, Google TV e telefoni Android.
 
 #[macro_use]
 mod i18n;
@@ -9,20 +9,26 @@ mod lyrics;
 mod mixes;
 mod model;
 mod sys;
+#[cfg(not(all(target_os = "android", feature = "phone")))]
 mod tv;
 mod yt;
 
-#[cfg(target_os = "android")]
+// APK per TV: piattaforma Slint nostra (renderer software, telecomando)
+#[cfg(all(target_os = "android", not(feature = "phone")))]
 mod android;
 
-#[cfg(not(target_os = "android"))]
+// app "normale": PC, e telefono (stesso controller, interfaccia PhoneWindow)
+#[cfg(any(not(target_os = "android"), feature = "phone"))]
 mod app;
 #[cfg(not(target_os = "android"))]
 mod media;
+#[cfg(all(target_os = "android", feature = "phone"))]
+mod phone;
 
 slint::include_modules!();
 
-/// Avvio su Windows: app desktop, oppure interfaccia TV con `--tv` (per provarla col PC).
+/// Avvio su Windows: app desktop, oppure interfaccia TV con `--tv` / telefono con `--phone`
+/// (per provarle col PC).
 #[cfg(not(target_os = "android"))]
 pub fn desktop_main() {
     // Renderer software: nessun driver OpenGL caricato → molta meno RAM, resa identica.
@@ -37,7 +43,7 @@ pub fn desktop_main() {
             .unwrap_or_else(|| std::path::PathBuf::from("DrewzerTvData"));
         tv::run(dir)
     } else {
-        app::run()
+        app::run(std::env::args().any(|a| a == "--phone"), None)
     };
     if let Err(e) = r {
         eprintln!("Drewzer: {e:#}");
@@ -45,7 +51,7 @@ pub fn desktop_main() {
 }
 
 /// Avvio su Android / Google TV.
-#[cfg(target_os = "android")]
+#[cfg(all(target_os = "android", not(feature = "phone")))]
 #[unsafe(no_mangle)]
 fn android_main(app: android_activity::AndroidApp) {
     android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info).with_tag("drewzer"));
@@ -57,5 +63,42 @@ fn android_main(app: android_activity::AndroidApp) {
     }
     if let Err(e) = tv::run(dir) {
         log::error!("Drewzer TV: {e:#}");
+    }
+}
+
+#[cfg(all(target_os = "android", feature = "phone"))]
+static ANDROID_APP: std::sync::OnceLock<android_activity::AndroidApp> = std::sync::OnceLock::new();
+
+/// Avvio sul telefono: backend Android di Slint (GPU, tastiera di sistema, gesti).
+#[cfg(all(target_os = "android", feature = "phone"))]
+#[unsafe(no_mangle)]
+fn android_main(app: android_activity::AndroidApp) {
+    android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info).with_tag("drewzer"));
+    sys::set_locale(app.config().language(), app.config().country());
+    let dir = app.internal_data_path().unwrap_or_else(|| std::path::PathBuf::from("/data/local/tmp/drewzer"));
+    let _ = ANDROID_APP.set(app.clone());
+    if let Err(e) = slint::android::init(app) {
+        log::error!("slint android: {e}");
+        return;
+    }
+    if let Err(e) = app::run(true, Some(dir)) {
+        log::error!("Drewzer: {e:#}");
+    }
+}
+
+/// "Indietro" dalla home con la musica accesa: l'app va in secondo piano invece di chiudersi.
+#[cfg(all(target_os = "android", feature = "phone"))]
+pub(crate) fn move_to_back() {
+    let Some(app) = ANDROID_APP.get() else { return };
+    let r = (|| -> jni::errors::Result<()> {
+        // SAFETY: puntatori validi finché l'Activity esiste (siamo sul suo thread nativo).
+        let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr() as *mut jni::sys::JavaVM)? };
+        let mut env = vm.attach_current_thread()?;
+        let act = unsafe { jni::objects::JObject::from_raw(app.activity_as_ptr() as jni::sys::jobject) };
+        env.call_method(&act, "moveTaskToBack", "(Z)Z", &[true.into()])?;
+        Ok(())
+    })();
+    if let Err(e) = r {
+        log::warn!("moveTaskToBack: {e}");
     }
 }

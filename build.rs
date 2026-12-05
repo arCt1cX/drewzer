@@ -7,7 +7,14 @@ fn main() {
         .with_bundled_translations("translations")
         .with_default_translation_context(slint_build::DefaultTranslationContext::None);
     let android = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android");
-    let root = if android { "ui/android.slint" } else { "ui/main.slint" };
+    let phone = std::env::var_os("CARGO_FEATURE_PHONE").is_some();
+    let root = if android && phone {
+        "ui/phone.slint"
+    } else if android {
+        "ui/android.slint"
+    } else {
+        "ui/main.slint"
+    };
     slint_build::compile_with_config(root, config).expect("Slint UI compilation");
     println!("cargo:rerun-if-changed=translations");
 

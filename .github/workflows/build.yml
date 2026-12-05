@@ -2,7 +2,7 @@ name: build
 
 on:
   push:
-    branches: [main, tv]
+    branches: [main, tv, phone]
     tags: ["v*"]
     # la PWA (pwa/) la pubblica Cloudflare: non serve ricompilare PC e TV
     paths-ignore: ["pwa/**", "**.md", "docs/**"]
@@ -95,3 +95,56 @@ jobs:
         with:
           name: DrewzerTV-android
           path: out/DrewzerTV.apk
+
+  # APK per telefono: stesso motore, interfaccia PhoneWindow, backend Android di Slint (Skia/GPU).
+  # Solo arm64: tutti i telefoni recenti (e Skia non ha binari pronti per armv7).
+  phone:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: phone
+          cache-directories: ~/.cargo/bin
+      - name: Tools
+        run: |
+          command -v cargo-apk || cargo install cargo-apk --version 0.10.0 --locked
+          python3 -m pip install --quiet --user --break-system-packages libclang==18.1.1
+          echo "LIBCLANG_PATH=$(python3 -c 'import clang, os; print(os.path.join(os.path.dirname(clang.__file__), "native"))')" >> "$GITHUB_ENV"
+      - name: Build APK
+        run: |
+          export ANDROID_HOME="$ANDROID_SDK_ROOT"
+          NDK=$(ls -d "$ANDROID_SDK_ROOT"/ndk/27.* 2>/dev/null | sort -V | tail -n1)
+          if [ -z "$NDK" ]; then
+            yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" > /dev/null
+            NDK="$ANDROID_SDK_ROOT/ndk/27.2.12479018"
+          fi
+          export ANDROID_NDK_ROOT="$NDK" ANDROID_NDK="$NDK" ANDROID_NDK_HOME="$NDK"
+          LLVM="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
+          CLANG_INC=$(ls -d "$LLVM"/lib/clang/*/include | head -n1)
+          export CLANG_PATH="$LLVM/bin/clang"
+          export BINDGEN_EXTRA_CLANG_ARGS="--sysroot=$LLVM/sysroot -isystem $CLANG_INC"
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/drewzer.jks"
+            KS="$RUNNER_TEMP/drewzer.jks"; PW="$KS_PASS"
+          else
+            echo "::warning::secret DREWZER_TV_KEYSTORE mancante: APK firmato con chiave temporanea"
+            keytool -genkeypair -keystore "$RUNNER_TEMP/tmp.jks" -alias tmp -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass android -keypass android -dname "CN=tmp" -noprompt
+            KS="$RUNNER_TEMP/tmp.jks"; PW="android"
+          fi
+          export CARGO_APK_RELEASE_KEYSTORE="$KS" CARGO_APK_RELEASE_KEYSTORE_PASSWORD="$PW"
+          cargo apk build --lib --release --features phone --target aarch64-linux-android
+          mkdir -p out
+          MANIFEST=android/phone/AndroidManifest.xml RES=android/phone-res \
+            bash android/package.sh release out/Drewzer.apk "$KS" "$PW" aarch64-linux-android
+        env:
+          KS_B64: ${{ secrets.DREWZER_TV_KEYSTORE }}
+          KS_PASS: ${{ secrets.DREWZER_TV_KEYSTORE_PASSWORD }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Drewzer-phone
+          path: out/Drewzer.apk

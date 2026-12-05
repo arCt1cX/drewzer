@@ -1,0 +1,2334 @@
+// Drewzer per telefono: dock in basso stile Instagram, mini player sopra il dock,
+// player a tutto schermo con onda, testo e coda. Stesso controller del PC (src/app.rs),
+// quindi stesso `App`: qui cambia solo la disposizione, pensata per il dito.
+import { Theme, App, TrackRow, CardRow, Shelf, LyricRow, PickRow } from "theme.slint";
+import { Cover, Spinner, Waveform, EqBand } from "widgets.slint";
+
+export { App, Theme, TrackRow, CardRow, Shelf, LyricRow, PickRow }
+
+/// Stato che serve solo all'interfaccia del telefono (fogli, schede).
+global M {
+    // foglio azioni di un brano
+    in-out property <bool> sheet;
+    in-out property <TrackRow> trk;
+    in-out property <bool> trk-editable;
+    // foglio "aggiungi a playlist"
+    in-out property <bool> picker;
+    in-out property <string> pick-id;
+    // foglio azioni del brano in riproduzione
+    in-out property <bool> np-sheet;
+    // scheda del dock evidenziata quando si apre un dettaglio
+    in-out property <int> tab;
+    // player: 0 brano, 1 testo, 2 coda
+    in-out property <int> ptab;
+    in-out property <bool> renaming;
+}
+
+// ---------------------------------------------------------------- mattoncini
+
+/// Bottone rotondo grande abbastanza per il dito.
+component Btn inherits Rectangle {
+    in property <image> icon;
+    in property <length> size: 44px;
+    in property <length> icon-size: 22px;
+    in property <color> tint: Theme.text;
+    in property <bool> enabled: true;
+    callback clicked();
+    width: size;
+    height: size;
+    border-radius: self.height / 2;
+    background: ta.pressed ? #ffffff1c : transparent;
+    opacity: enabled ? 1 : 0.35;
+    Image {
+        source: root.icon;
+        width: root.icon-size;
+        height: root.icon-size;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        colorize: root.tint;
+    }
+    ta := TouchArea {
+        clicked => {
+            if root.enabled {
+                root.clicked();
+            }
+        }
+    }
+}
+
+/// Tocco e tocco lungo (menu). Se il dito si sposta (scorrimento) il tocco lungo si annulla.
+component Tap inherits TouchArea {
+    callback tap();
+    callback long();
+    property <bool> fired;
+    lt := Timer {
+        interval: 450ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.fired = true;
+            root.long();
+        }
+    }
+    pointer-event(e) => {
+        if e.kind == PointerEventKind.down {
+            root.fired = false;
+            lt.running = true;
+        }
+        if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+            lt.running = false;
+        }
+    }
+    moved => {
+        if abs(self.mouse-x - self.pressed-x) > 10px || abs(self.mouse-y - self.pressed-y) > 10px {
+            lt.running = false;
+        }
+    }
+    clicked => {
+        if !root.fired {
+            root.tap();
+        }
+    }
+}
+
+component MPill inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> has-icon;
+    in property <bool> primary;
+    in property <length> h: 46px;
+    callback clicked();
+    height: h;
+    min-width: hl.preferred-width;
+    border-radius: self.height / 2;
+    background: primary ? (ta.pressed ? Theme.accent.darker(0.15) : Theme.accent) : (ta.pressed ? Theme.surface3 : Theme.surface2);
+    hl := HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        spacing: 8px;
+        alignment: center;
+        if root.has-icon: Image {
+            source: root.icon;
+            width: 19px;
+            height: 19px;
+            y: (parent.height - self.height) / 2;
+            colorize: root.primary ? Theme.on-accent : Theme.text;
+        }
+        Text {
+            text: root.text;
+            font-size: 15px;
+            font-weight: 700;
+            color: root.primary ? Theme.on-accent : Theme.text;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component Chip inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    callback clicked();
+    height: 34px;
+    width: ct.preferred-width + 30px;
+    border-radius: 17px;
+    background: on ? Theme.text : (ta.pressed ? Theme.surface3 : Theme.surface2);
+    ct := Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.text;
+        font-size: 13.5px;
+        font-weight: 600;
+        color: root.on ? Theme.on-accent : Theme.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component Seg inherits Rectangle {
+    in property <[string]> items;
+    in property <int> current;
+    in property <bool> light;
+    callback picked(int);
+    height: 40px;
+    border-radius: 12px;
+    background: #ffffff14;
+    HorizontalLayout {
+        padding: 4px;
+        spacing: 4px;
+        for it[i] in root.items: Rectangle {
+            horizontal-stretch: 1;
+            border-radius: 9px;
+            background: i == root.current ? (root.light ? #ffffffeb : Theme.accent) : transparent;
+            animate background { duration: 160ms; }
+            Text {
+                width: parent.width;
+                height: parent.height;
+                text: it;
+                font-size: 13.5px;
+                font-weight: 700;
+                color: i == root.current ? Theme.on-accent : Theme.muted;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            TouchArea {
+                clicked => { root.picked(i); }
+            }
+        }
+    }
+}
+
+component Toggle inherits Rectangle {
+    in property <bool> on;
+    callback toggled(bool);
+    width: 52px;
+    height: 32px;
+    border-radius: 16px;
+    background: on ? Theme.accent : Theme.surface3;
+    animate background { duration: 160ms; }
+    Rectangle {
+        width: 26px;
+        height: 26px;
+        border-radius: 13px;
+        y: 3px;
+        x: root.on ? parent.width - self.width - 3px : 3px;
+        background: #ffffff;
+        animate x { duration: 200ms; easing: ease-out; }
+    }
+    TouchArea {
+        clicked => { root.toggled(!root.on); }
+    }
+}
+
+/// Lista che scorre col dito; i figli vanno in colonna.
+component Scroll inherits Flickable {
+    in property <length> gap: 0px;
+    in property <length> pad-top: 0px;
+    in property <length> pad-bottom: 28px;
+    viewport-width: self.width;
+    viewport-height: lay.preferred-height;
+    lay := VerticalLayout {
+        width: root.width;
+        padding-top: root.pad-top;
+        padding-bottom: root.pad-bottom;
+        spacing: root.gap;
+        alignment: start;
+        @children
+    }
+}
+
+component Title inherits HorizontalLayout {
+    in property <string> text;
+    in property <length> size: 30px;
+    padding-left: 16px;
+    padding-right: 16px;
+    Text {
+        text: root.text;
+        font-size: root.size;
+        font-weight: 800;
+        letter-spacing: -0.6px;
+        color: Theme.text;
+        overflow: elide;
+    }
+}
+
+component Empty inherits VerticalLayout {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> text;
+    alignment: center;
+    spacing: 10px;
+    padding: 40px;
+    padding-top: 60px;
+    Image {
+        source: root.icon;
+        width: 44px;
+        height: 44px;
+        x: (parent.width - self.width) / 2;
+        colorize: Theme.faint;
+    }
+    Text {
+        text: root.title;
+        font-size: 19px;
+        font-weight: 700;
+        color: Theme.text;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+    Text {
+        text: root.text;
+        font-size: 14px;
+        color: Theme.muted;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+}
+
+component Loading inherits HorizontalLayout {
+    alignment: center;
+    padding: 50px;
+    Spinner { }
+}
+
+// ---------------------------------------------------------------- brani e copertine
+
+component MTrack inherits Rectangle {
+    in property <TrackRow> trk;
+    in property <string> list;
+    in property <int> index;
+    in property <bool> show-cover: true;
+    in property <bool> editable;
+    height: 64px;
+    background: t.pressed ? #ffffff0e : transparent;
+    t := Tap {
+        tap => { App.play-in(root.list, root.index); }
+        long => {
+            M.trk = root.trk;
+            M.trk-editable = root.editable;
+            M.sheet = true;
+        }
+    }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 4px;
+        spacing: 12px;
+        if root.show-cover: Cover {
+            width: 48px;
+            height: 48px;
+            y: 8px;
+            r: 7px;
+            source: trk.cover;
+            has: trk.has-cover;
+        }
+        if !root.show-cover: Text {
+            width: 24px;
+            text: trk.num > 0 ? trk.num : "";
+            font-size: 15px;
+            color: trk.playing ? Theme.accent-hi : Theme.faint;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 3px;
+            horizontal-stretch: 1;
+            Text {
+                text: trk.title;
+                font-size: 15.5px;
+                font-weight: 600;
+                color: trk.playing ? Theme.accent-hi : Theme.text;
+                overflow: elide;
+            }
+            HorizontalLayout {
+                spacing: 5px;
+                alignment: start;
+                if trk.liked: Image {
+                    source: @image-url("icons/heart-fill.svg");
+                    width: 12px;
+                    height: 12px;
+                    y: 3px;
+                    colorize: Theme.accent;
+                }
+                if trk.downloaded: Image {
+                    source: @image-url("icons/downloaded.svg");
+                    width: 13px;
+                    height: 13px;
+                    y: 2px;
+                    colorize: Theme.accent-hi;
+                }
+                if trk.video: Rectangle {
+                    width: vt.preferred-width + 10px;
+                    height: 16px;
+                    y: 1px;
+                    border-radius: 4px;
+                    background: Theme.accent-lo;
+                    vt := Text {
+                        width: parent.width;
+                        height: parent.height;
+                        text: "VIDEO";
+                        font-size: 9.5px;
+                        font-weight: 700;
+                        color: Theme.accent-hi;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+                Text {
+                    text: trk.duration != "" ? trk.artists + " · " + trk.duration : trk.artists;
+                    font-size: 13px;
+                    color: Theme.muted;
+                    overflow: elide;
+                }
+            }
+        }
+        Btn {
+            y: 10px;
+            icon: @image-url("icons/more.svg");
+            icon-size: 20px;
+            tint: Theme.muted;
+            clicked => {
+                M.trk = root.trk;
+                M.trk-editable = root.editable;
+                M.sheet = true;
+            }
+        }
+    }
+}
+
+component MTrackList inherits VerticalLayout {
+    in property <[TrackRow]> tracks;
+    in property <string> list;
+    in property <bool> show-cover: true;
+    in property <bool> editable;
+    in property <int> limit: 100000;
+    spacing: 0px;
+    for t[i] in root.tracks: MTrack {
+        visible: i < root.limit;
+        height: i < root.limit ? 64px : 0px;
+        trk: t;
+        index: i;
+        list: root.list;
+        show-cover: root.show-cover;
+        editable: root.editable;
+    }
+}
+
+/// Copertina di una card con le icone di Preferiti / Scaricati / Nuova playlist.
+component CardArt inherits Rectangle {
+    in property <CardRow> card;
+    in property <length> r: 12px;
+    Cover {
+        width: parent.width;
+        height: parent.height;
+        r: root.r;
+        round: card.round;
+        source: card.cover;
+        has: card.has-cover;
+        mosaic: card.mosaic;
+        tint: card.kind == "liked" ? Theme.accent-lo : Theme.surface3;
+        show-note: card.kind != "liked" && card.kind != "downloads" && card.kind != "new";
+    }
+    if card.kind == "liked" && card.mosaic.length == 0: Image {
+        source: @image-url("icons/heart-fill.svg");
+        colorize: Theme.accent;
+        width: parent.width * 0.38;
+        height: self.width;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+    if card.kind == "downloads" && card.mosaic.length == 0: Image {
+        source: @image-url("icons/download.svg");
+        colorize: Theme.accent-hi;
+        width: parent.width * 0.36;
+        height: self.width;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+    if (card.kind == "liked" || card.kind == "downloads") && card.mosaic.length > 0 && root.width > 80px: Rectangle {
+        x: 8px;
+        y: parent.height - self.height - 8px;
+        width: 30px;
+        height: 30px;
+        border-radius: 15px;
+        background: Theme.accent;
+        Image {
+            source: card.kind == "liked" ? @image-url("icons/heart-fill.svg") : @image-url("icons/download.svg");
+            width: 15px;
+            height: 15px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            colorize: Theme.on-accent;
+        }
+    }
+    if card.kind == "new": Image {
+        source: @image-url("icons/plus.svg");
+        colorize: Theme.muted;
+        width: parent.width * 0.34;
+        height: self.width;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+}
+
+/// Card nei caroselli: tocco = apri, tocco lungo = riproduci.
+component MCard inherits Rectangle {
+    in property <CardRow> card;
+    in property <length> side: 144px;
+    width: side;
+    height: side + 50px;
+    t := Tap {
+        tap => { App.open-card(card.kind, card.id); }
+        long => {
+            if card.kind != "new" && card.kind != "artist" && card.kind != "genre" {
+                App.play-card(card.kind, card.id);
+            }
+        }
+    }
+    CardArt {
+        x: 0;
+        y: 0;
+        width: root.side;
+        height: root.side;
+        card: root.card;
+        opacity: t.pressed ? 0.75 : 1;
+    }
+    Text {
+        x: 0;
+        y: root.side + 8px;
+        width: root.side;
+        text: card.title;
+        font-size: 13.5px;
+        font-weight: 600;
+        color: Theme.text;
+        overflow: elide;
+        horizontal-alignment: card.round ? center : left;
+    }
+    Text {
+        x: 0;
+        y: root.side + 27px;
+        width: root.side;
+        text: card.subtitle;
+        font-size: 12.5px;
+        color: Theme.muted;
+        overflow: elide;
+        horizontal-alignment: card.round ? center : left;
+    }
+}
+
+/// Riga per artisti, album, playlist nelle liste.
+component CardLine inherits Rectangle {
+    in property <CardRow> card;
+    height: 70px;
+    background: t.pressed ? #ffffff0e : transparent;
+    t := Tap {
+        tap => { App.open-card(card.kind, card.id); }
+        long => {
+            if card.kind != "new" && card.kind != "artist" && card.kind != "genre" {
+                App.play-card(card.kind, card.id);
+            }
+        }
+    }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 14px;
+        spacing: 14px;
+        CardArt {
+            width: 56px;
+            height: 56px;
+            y: 7px;
+            r: 8px;
+            card: root.card;
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 3px;
+            horizontal-stretch: 1;
+            Text {
+                text: card.title;
+                font-size: 15.5px;
+                font-weight: 600;
+                color: Theme.text;
+                overflow: elide;
+            }
+            if card.subtitle != "": Text {
+                text: card.subtitle;
+                font-size: 13px;
+                color: Theme.muted;
+                overflow: elide;
+            }
+        }
+        Image {
+            source: @image-url("icons/chevron-right.svg");
+            width: 18px;
+            height: 18px;
+            y: (parent.height - self.height) / 2;
+            colorize: Theme.faint;
+        }
+    }
+}
+
+component Carousel inherits Flickable {
+    in property <[CardRow]> cards;
+    in property <length> side: 144px;
+    height: root.side + 52px;
+    viewport-height: self.height;
+    viewport-width: max(self.width, 32px + root.cards.length * (root.side + 12px) - 12px);
+    for c[i] in root.cards: MCard {
+        x: 16px + i * (root.side + 12px);
+        y: 0;
+        side: root.side;
+        card: c;
+    }
+}
+
+/// Generi e mood: tessere colorate su due righe che scorrono di lato.
+component GenreStrip inherits Flickable {
+    in property <[CardRow]> cards;
+    property <int> cols: ceil(root.cards.length / 2);
+    height: 138px;
+    viewport-height: self.height;
+    viewport-width: max(self.width, 32px + root.cols * 160px - 10px);
+    for c[i] in root.cards: Rectangle {
+        x: 16px + floor(i / 2) * 160px;
+        y: mod(i, 2) * 74px;
+        width: 150px;
+        height: 64px;
+        border-radius: 12px;
+        clip: true;
+        background: @linear-gradient(135deg, c.tint.brighter(0.3) 0%, c.tint.darker(0.3) 100%);
+        opacity: gt.pressed ? 0.8 : 1;
+        Rectangle {
+            x: parent.width - 46px;
+            y: -18px;
+            width: 64px;
+            height: 64px;
+            border-radius: 32px;
+            background: #ffffff22;
+        }
+        Text {
+            x: 12px;
+            y: parent.height - self.height - 9px;
+            width: parent.width - 20px;
+            text: c.title;
+            font-size: 14.5px;
+            font-weight: 800;
+            color: #ffffff;
+            wrap: word-wrap;
+            overflow: elide;
+        }
+        gt := TouchArea {
+            clicked => { App.open-card(c.kind, c.id); }
+        }
+    }
+}
+
+component MShelf inherits VerticalLayout {
+    in property <Shelf> shelf;
+    property <bool> expanded;
+    spacing: 12px;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 10px;
+        Text {
+            text: shelf.title;
+            font-size: 20px;
+            font-weight: 800;
+            letter-spacing: -0.3px;
+            color: Theme.text;
+            overflow: elide;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+        }
+        if shelf.kind == 1 && shelf.tracks.length > 4: Text {
+            text: root.expanded ? @tr("Show less") : @tr("Show all");
+            font-size: 13px;
+            font-weight: 600;
+            color: Theme.muted;
+            vertical-alignment: center;
+            TouchArea {
+                clicked => { root.expanded = !root.expanded; }
+            }
+        }
+    }
+    if shelf.kind == 0: Carousel { cards: shelf.cards; }
+    if shelf.kind == 1: MTrackList {
+        tracks: shelf.tracks;
+        list: shelf.list;
+        limit: root.expanded ? 100 : 4;
+    }
+    if shelf.kind == 2: GenreStrip { cards: shelf.cards; }
+}
+
+/// Le tue playlist in alto nella home: 2 colonne di tessere compatte.
+component QuickGrid inherits Rectangle {
+    in property <[CardRow]> cards;
+    property <int> n: min(root.cards.length, 6);
+    property <length> w: (self.width - 32px - 8px) / 2;
+    height: root.n > 0 ? ceil(root.n / 2) * 64px - 8px : 0px;
+    for c[i] in root.cards: Rectangle {
+        visible: i < root.n;
+        x: 16px + mod(i, 2) * (root.w + 8px);
+        y: floor(i / 2) * 64px;
+        width: root.w;
+        height: 56px;
+        border-radius: 8px;
+        clip: true;
+        background: qt.pressed ? Theme.surface3 : Theme.surface2;
+        CardArt {
+            x: 0;
+            y: 0;
+            width: 56px;
+            height: 56px;
+            r: 0px;
+            card: c;
+        }
+        Text {
+            x: 66px;
+            y: 0;
+            width: parent.width - 74px;
+            height: parent.height;
+            text: c.title;
+            font-size: 13px;
+            font-weight: 700;
+            color: Theme.text;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            overflow: elide;
+        }
+        qt := Tap {
+            tap => { App.open-card(c.kind, c.id); }
+            long => {
+                if c.kind != "new" {
+                    App.play-card(c.kind, c.id);
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- pagine
+
+component HomePage inherits Scroll {
+    gap: 22px;
+    pad-top: 6px;
+    HorizontalLayout {
+        height: 52px;
+        padding-left: 16px;
+        padding-right: 8px;
+        spacing: 10px;
+        Image {
+            source: @image-url("icons/logo.svg");
+            width: 30px;
+            height: 30px;
+            y: (parent.height - self.height) / 2;
+        }
+        Text {
+            text: "Drewzer";
+            font-size: 23px;
+            font-weight: 800;
+            letter-spacing: -0.5px;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+        Rectangle { horizontal-stretch: 1; }
+        Btn {
+            y: 4px;
+            icon: @image-url("icons/download.svg");
+            clicked => { App.open-card("downloads", "downloads"); }
+        }
+        Btn {
+            y: 4px;
+            icon: @image-url("icons/heart.svg");
+            clicked => { App.open-card("liked", "liked"); }
+        }
+    }
+    Title {
+        text: App.greeting;
+        size: 27px;
+    }
+    QuickGrid { cards: App.my-playlists; }
+    for s in App.home-shelves: MShelf { shelf: s; }
+    if App.home-shelves.length == 0: Empty {
+        icon: @image-url("icons/search.svg");
+        title: @tr("Start searching");
+        text: @tr("Tap the magnifying glass below and look for a song, an artist or an album. The songs you play will show up here.");
+    }
+}
+
+component SearchPage inherits Rectangle {
+    callback done();
+    VerticalLayout {
+        padding-top: 10px;
+        spacing: 10px;
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            Rectangle {
+                height: 46px;
+                border-radius: 12px;
+                background: Theme.surface2;
+                border-width: input.has-focus ? 1.5px : 0px;
+                border-color: Theme.accent;
+                TouchArea {
+                    clicked => { input.focus(); }
+                }
+                Image {
+                    source: @image-url("icons/search.svg");
+                    x: 14px;
+                    y: (parent.height - self.height) / 2;
+                    width: 19px;
+                    height: 19px;
+                    colorize: input.has-focus ? Theme.text : Theme.muted;
+                }
+                input := TextInput {
+                    x: 44px;
+                    width: parent.width - 44px - (App.query != "" ? 44px : 14px);
+                    height: parent.height;
+                    text <=> App.query;
+                    font-size: 16px;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    single-line: true;
+                    selection-background-color: Theme.accent.with-alpha(0.45);
+                    edited => { App.query-edited(self.text); }
+                    accepted => {
+                        App.search(self.text);
+                        root.done();
+                    }
+                }
+                if App.query == "": Text {
+                    x: 44px;
+                    width: parent.width - 56px;
+                    height: parent.height;
+                    text: @tr("Songs, artists, albums");
+                    font-size: 16px;
+                    color: Theme.faint;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if App.query != "": Btn {
+                    x: parent.width - self.width - 1px;
+                    y: (parent.height - self.height) / 2;
+                    icon: @image-url("icons/close.svg");
+                    icon-size: 17px;
+                    tint: Theme.muted;
+                    clicked => {
+                        App.query = "";
+                        App.query-edited("");
+                        input.focus();
+                    }
+                }
+            }
+        }
+        Flickable {
+            height: 36px;
+            viewport-height: self.height;
+            viewport-width: max(self.width, chips.preferred-width);
+            chips := HorizontalLayout {
+                height: 36px;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 8px;
+                for t[i] in [@tr("Songs"), @tr("Albums"), @tr("Artists"), @tr("Playlists"), @tr("Videos & uploads")]: Chip {
+                    text: t;
+                    on: i == App.search-tab;
+                    clicked => { App.set-search-tab(i); }
+                }
+            }
+        }
+        Scroll {
+            vertical-stretch: 1;
+            pad-top: 4px;
+            if App.query == "" && App.recent-searches.length > 0: HorizontalLayout {
+                padding-left: 16px;
+                padding-top: 8px;
+                padding-bottom: 6px;
+                Text {
+                    text: @tr("Recent searches");
+                    font-size: 18px;
+                    font-weight: 800;
+                    color: Theme.text;
+                }
+            }
+            if App.query == "": VerticalLayout {
+                for q in App.recent-searches: Rectangle {
+                    height: 50px;
+                    background: rta.pressed ? #ffffff0e : transparent;
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        spacing: 14px;
+                        Image {
+                            source: @image-url("icons/search.svg");
+                            width: 18px;
+                            height: 18px;
+                            y: (parent.height - self.height) / 2;
+                            colorize: Theme.faint;
+                        }
+                        Text {
+                            text: q;
+                            font-size: 16px;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                    rta := TouchArea {
+                        clicked => {
+                            App.query = q;
+                            App.search(q);
+                            root.done();
+                        }
+                    }
+                }
+            }
+            if App.query == "" && App.recent-searches.length == 0: Empty {
+                icon: @image-url("icons/search.svg");
+                title: @tr("What do you want to listen to?");
+                text: @tr("Songs, albums, artists, playlists, and even unofficial videos and uploads.");
+            }
+            if App.query != "" && App.search-loading: Loading { }
+            if App.query != "" && !App.search-loading && App.search-message != "": Empty {
+                icon: @image-url("icons/search.svg");
+                title: @tr("No results");
+                text: App.search-message;
+            }
+            if App.query != "" && !App.search-loading && (App.search-tab == 0 || App.search-tab == 4): MTrackList {
+                tracks: App.search-tracks;
+                list: "search";
+            }
+            if App.query != "" && !App.search-loading && App.search-tab >= 1 && App.search-tab <= 3: VerticalLayout {
+                for c in App.search-cards: CardLine { card: c; }
+            }
+        }
+    }
+}
+
+component ExplorePage inherits Scroll {
+    gap: 24px;
+    pad-top: 14px;
+    Title { text: @tr("Explore"); }
+    if App.explore-loading: Loading { }
+    for s in App.explore-shelves: MShelf { shelf: s; }
+}
+
+component LibraryPage inherits Scroll {
+    gap: 8px;
+    pad-top: 14px;
+    Title { text: @tr("Your library"); }
+    VerticalLayout {
+        for c in App.library-cards: CardLine { card: c; }
+    }
+}
+
+component DetailPage inherits Rectangle {
+    // sfondo col colore della copertina
+    Rectangle {
+        y: 0;
+        height: 380px;
+        background: @linear-gradient(180deg, App.d-tint.with-alpha(0.65) 0%, App.d-tint.with-alpha(0.0) 100%);
+    }
+    Scroll {
+        gap: 14px;
+        pad-top: 56px;
+        HorizontalLayout {
+            alignment: center;
+            Cover {
+                width: 220px;
+                height: 220px;
+                r: 14px;
+                round: App.d-round;
+                source: App.d-cover;
+                has: App.d-has-cover;
+                mosaic: App.d-mosaic;
+                tint: App.d-kind == "liked" ? Theme.accent-lo : Theme.surface3;
+                show-note: App.d-kind != "liked" && App.d-kind != "downloads";
+                drop-shadow-blur: 40px;
+                drop-shadow-color: #000c;
+                if App.d-kind == "liked" && App.d-mosaic.length == 0: Image {
+                    source: @image-url("icons/heart-fill.svg");
+                    colorize: Theme.accent;
+                    width: 80px;
+                    height: 80px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                }
+                if App.d-kind == "downloads" && App.d-mosaic.length == 0: Image {
+                    source: @image-url("icons/download.svg");
+                    colorize: Theme.accent-hi;
+                    width: 76px;
+                    height: 76px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                }
+            }
+        }
+        VerticalLayout {
+            padding-left: 24px;
+            padding-right: 24px;
+            spacing: 5px;
+            Text {
+                text: App.d-title;
+                font-size: 24px;
+                font-weight: 800;
+                letter-spacing: -0.4px;
+                color: Theme.text;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            if App.d-subtitle != "": Text {
+                text: App.d-subtitle;
+                font-size: 14px;
+                color: Theme.muted;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+        if App.d-tracks.length > 0: HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-top: 4px;
+            spacing: 10px;
+            MPill {
+                horizontal-stretch: 1;
+                text: @tr("Play");
+                primary: true;
+                has-icon: true;
+                icon: @image-url("icons/play.svg");
+                clicked => { App.play-detail(false); }
+            }
+            if App.d-tracks.length > 1: MPill {
+                horizontal-stretch: 1;
+                text: @tr("Shuffle");
+                has-icon: true;
+                icon: @image-url("icons/shuffle.svg");
+                clicked => { App.play-detail(true); }
+            }
+        }
+        if App.d-tracks.length > 0 || App.d-editable: HorizontalLayout {
+            alignment: center;
+            spacing: 14px;
+            if App.d-tracks.length > 0 && App.d-kind != "downloads": Btn {
+                icon: @image-url("icons/download.svg");
+                tint: Theme.muted;
+                clicked => { App.download-detail(); }
+            }
+            if App.d-tracks.length > 0 && (App.d-kind == "album" || App.d-kind == "playlist"): Btn {
+                icon: @image-url("icons/library-add.svg");
+                tint: Theme.muted;
+                clicked => { App.save-detail-as-playlist(); }
+            }
+            if App.d-editable: Btn {
+                icon: @image-url("icons/edit.svg");
+                tint: Theme.muted;
+                clicked => { M.renaming = true; }
+            }
+            if App.d-editable: Btn {
+                icon: @image-url("icons/trash.svg");
+                tint: Theme.muted;
+                clicked => { App.delete-playlist(); }
+            }
+        }
+        if App.d-loading: Loading { }
+        if !App.d-loading && App.d-error != "": Empty {
+            icon: @image-url("icons/note.svg");
+            title: @tr("Oops");
+            text: App.d-error;
+        }
+        if !App.d-loading && App.d-tracks.length > 0 && App.d-kind == "artist": Title {
+            text: @tr("Popular songs");
+            size: 20px;
+        }
+        if !App.d-loading && App.d-tracks.length > 0: MTrackList {
+            tracks: App.d-tracks;
+            list: "detail";
+            show-cover: App.d-kind != "album";
+            editable: App.d-editable;
+        }
+        if !App.d-loading && App.d-tracks.length == 0 && App.d-shelves.length == 0 && App.d-error == "" && (App.d-kind == "local" || App.d-kind == "liked" || App.d-kind == "downloads"): Empty {
+            icon: App.d-kind == "liked" ? @image-url("icons/heart.svg") : App.d-kind == "downloads" ? @image-url("icons/download.svg") : @image-url("icons/playlist-add.svg");
+            title: App.d-kind == "liked" ? @tr("No favorites yet") : App.d-kind == "downloads" ? @tr("No downloaded songs") : @tr("Empty playlist");
+            text: App.d-kind == "liked" ? @tr("Tap the heart on a song to find it here.") : App.d-kind == "downloads" ? @tr("Download songs, albums or playlists to listen offline.") : @tr("Hold a song (or tap ⋯) and pick this playlist.");
+        }
+        for s in App.d-shelves: MShelf { shelf: s; }
+    }
+    Rectangle {
+        x: 8px;
+        y: 6px;
+        width: 44px;
+        height: 44px;
+        border-radius: 22px;
+        background: #0000005a;
+        Btn {
+            icon: @image-url("icons/back.svg");
+            clicked => { App.back(); }
+        }
+    }
+}
+
+component Card inherits Rectangle {
+    border-radius: 18px;
+    background: Theme.surface;
+}
+
+component CardTitle inherits Text {
+    font-size: 18px;
+    font-weight: 800;
+    color: Theme.text;
+}
+
+component Hint inherits Text {
+    font-size: 13.5px;
+    color: Theme.muted;
+    wrap: word-wrap;
+}
+
+component SettingsPage inherits Scroll {
+    gap: 14px;
+    pad-top: 14px;
+    Title { text: @tr("Settings"); }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        Card {
+            VerticalLayout {
+                padding: 18px;
+                spacing: 14px;
+                CardTitle { text: @tr("Appearance"); }
+                Hint { text: @tr("The app's main color: buttons, sliders, the song that's playing."); }
+                sw := Rectangle {
+                    property <int> cols: 4;
+                    property <length> cell: self.width / self.cols;
+                    height: ceil(App.accents.length / self.cols) * 78px;
+                    for c[i] in App.accents: Rectangle {
+                        x: mod(i, sw.cols) * sw.cell;
+                        y: floor(i / sw.cols) * 78px;
+                        width: sw.cell;
+                        height: 78px;
+                        Rectangle {
+                            x: (parent.width - self.width) / 2;
+                            y: 4px;
+                            width: 50px;
+                            height: 50px;
+                            border-radius: 25px;
+                            border-width: i == App.accent-index ? 3px : 0px;
+                            border-color: Theme.text;
+                            Rectangle {
+                                width: i == App.accent-index ? 38px : 44px;
+                                height: self.width;
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: self.width / 2;
+                                background: c;
+                            }
+                        }
+                        Text {
+                            y: 58px;
+                            width: parent.width;
+                            text: App.accent-names[i];
+                            font-size: 11.5px;
+                            color: i == App.accent-index ? Theme.text : Theme.muted;
+                            horizontal-alignment: center;
+                            overflow: elide;
+                        }
+                        TouchArea {
+                            clicked => { App.set-accent(i); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        Card {
+            VerticalLayout {
+                padding: 18px;
+                spacing: 14px;
+                HorizontalLayout {
+                    spacing: 10px;
+                    Image {
+                        source: @image-url("icons/eq.svg");
+                        width: 22px;
+                        height: 22px;
+                        y: (parent.height - self.height) / 2;
+                        colorize: Theme.accent-hi;
+                    }
+                    CardTitle {
+                        text: @tr("Equalizer");
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    Toggle {
+                        y: (parent.height - self.height) / 2;
+                        on: App.eq-enabled;
+                        toggled(v) => { App.set-eq-enabled(v); }
+                    }
+                }
+                Hint { text: @tr("Pick a preset or move the sliders: bass on the left, treble on the right."); }
+                pr := Rectangle {
+                    property <length> w: (self.width - 8px) / 2;
+                    height: ceil(App.eq-presets.length / 2) * 46px - 8px;
+                    opacity: App.eq-enabled ? 1 : 0.4;
+                    for p[i] in App.eq-presets: Chip {
+                        x: mod(i, 2) * (pr.w + 8px);
+                        y: floor(i / 2) * 46px;
+                        width: pr.w;
+                        height: 38px;
+                        text: p;
+                        on: i == App.eq-preset;
+                        clicked => { App.set-eq-preset(i); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 2px;
+                    height: 230px;
+                    opacity: App.eq-enabled ? 1 : 0.4;
+                    for l[i] in ["31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"]: EqBand {
+                        label: l;
+                        value: App.eq-gains[i];
+                        changed(v) => { App.set-eq-band(i, v); }
+                    }
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        Card {
+            VerticalLayout {
+                padding: 18px;
+                spacing: 12px;
+                CardTitle { text: @tr("Playback"); }
+                Text {
+                    text: @tr("When the queue ends");
+                    font-size: 15px;
+                    font-weight: 600;
+                    color: Theme.text;
+                }
+                Seg {
+                    items: [@tr("Restart"), @tr("Similar songs"), @tr("Stop")];
+                    current: App.end-mode;
+                    picked(i) => { App.set-end-mode(i); }
+                }
+                Rectangle { height: 4px; }
+                Text {
+                    text: @tr("Language");
+                    font-size: 15px;
+                    font-weight: 600;
+                    color: Theme.text;
+                }
+                Seg {
+                    items: [@tr("Automatic"), "English", "Italiano"];
+                    current: App.lang-index;
+                    picked(i) => { App.set-lang(i); }
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        Card {
+            HorizontalLayout {
+                padding: 18px;
+                spacing: 14px;
+                VerticalLayout {
+                    spacing: 4px;
+                    horizontal-stretch: 1;
+                    CardTitle { text: @tr("Cache (songs and covers)"); }
+                    Hint { text: @tr("{} · songs you play stay cached so they start instantly.", App.cache-size); }
+                }
+                MPill {
+                    y: (parent.height - self.height) / 2;
+                    h: 40px;
+                    text: @tr("Clear");
+                    clicked => { App.clear-cache(); }
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        Text {
+            text: @tr("Drewzer · music from YouTube Music · lyrics from LRCLIB · {}", App.ram-text);
+            font-size: 12px;
+            color: Theme.faint;
+            wrap: word-wrap;
+        }
+    }
+}
+
+// ---------------------------------------------------------------- dock e mini player
+
+component DockItem inherits Rectangle {
+    in property <image> icon;
+    in property <image> icon-on;
+    in property <bool> on;
+    callback clicked();
+    horizontal-stretch: 1;
+    Image {
+        source: root.on ? root.icon-on : root.icon;
+        width: ta.pressed ? 23px : 26px;
+        height: self.width;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        colorize: root.on ? Theme.text : Theme.text.with-alpha(0.78);
+        animate width { duration: 120ms; }
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component Dock inherits Rectangle {
+    in property <int> tab;
+    in property <length> pad-bottom;
+    background: Theme.bg;
+    Rectangle {
+        y: 0;
+        height: 1px;
+        background: #ffffff14;
+    }
+    HorizontalLayout {
+        y: 0;
+        height: root.height - root.pad-bottom;
+        padding-left: 6px;
+        padding-right: 6px;
+        DockItem {
+            icon: @image-url("icons/home.svg");
+            icon-on: @image-url("icons/home-fill.svg");
+            on: root.tab == 0;
+            clicked => {
+                M.tab = 0;
+                App.nav(0);
+            }
+        }
+        DockItem {
+            icon: @image-url("icons/search.svg");
+            icon-on: @image-url("icons/search-fill.svg");
+            on: root.tab == 1;
+            clicked => {
+                M.tab = 1;
+                App.nav(1);
+            }
+        }
+        DockItem {
+            icon: @image-url("icons/compass.svg");
+            icon-on: @image-url("icons/compass-fill.svg");
+            on: root.tab == 2;
+            clicked => {
+                M.tab = 2;
+                App.nav(2);
+            }
+        }
+        DockItem {
+            icon: @image-url("icons/library.svg");
+            icon-on: @image-url("icons/library-fill.svg");
+            on: root.tab == 3;
+            clicked => {
+                M.tab = 3;
+                App.nav(3);
+            }
+        }
+        DockItem {
+            icon: @image-url("icons/settings.svg");
+            icon-on: @image-url("icons/settings-fill.svg");
+            on: root.tab == 4;
+            clicked => {
+                M.tab = 4;
+                App.nav(5);
+            }
+        }
+    }
+}
+
+/// Onda sottile sul bordo del mini player (o una linea finché l'onda non è pronta).
+component MiniWave inherits Rectangle {
+    in property <float> progress;
+    property <int> cnt: App.waveform.length;
+    if root.cnt == 0: Rectangle {
+        y: root.height - 2px;
+        height: 2px;
+        background: #ffffff1c;
+        Rectangle {
+            x: 0;
+            width: parent.width * clamp(root.progress, 0, 1);
+            background: Theme.accent;
+        }
+    }
+    for p[i] in App.waveform: Rectangle {
+        property <length> slot: root.width / root.cnt;
+        x: i * self.slot;
+        width: max(1px, self.slot - 1px);
+        height: max(1.5px, root.height * p);
+        y: root.height - self.height;
+        background: (i + 0.5) / root.cnt <= root.progress ? Theme.accent : #ffffff2e;
+    }
+}
+
+component MiniBar inherits Rectangle {
+    background: #17131E;
+    property <length> dx: ga.pressed ? clamp(ga.mouse-x - ga.pressed-x, -90px, 90px) : 0px;
+    ga := TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.up {
+                if abs(self.mouse-x - self.pressed-x) < 12px && abs(self.mouse-y - self.pressed-y) < 12px {
+                    App.player-open = true;
+                } else if self.mouse-x - self.pressed-x < -70px {
+                    App.next();
+                } else if self.mouse-x - self.pressed-x > 70px {
+                    App.prev();
+                } else if self.pressed-y - self.mouse-y > 40px {
+                    App.player-open = true;
+                }
+            }
+        }
+    }
+    MiniWave {
+        y: -6px;
+        height: 7px;
+        progress: App.duration > 0 ? App.position / App.duration : 0;
+    }
+    HorizontalLayout {
+        x: root.dx * 0.6;
+        width: root.width;
+        padding-left: 12px;
+        padding-right: 6px;
+        spacing: 12px;
+        Cover {
+            width: 44px;
+            height: 44px;
+            y: (parent.height - self.height) / 2;
+            r: 7px;
+            source: App.np-cover;
+            has: App.np-has-cover;
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Text {
+                text: App.np-title;
+                font-size: 15px;
+                font-weight: 700;
+                color: Theme.text;
+                overflow: elide;
+            }
+            Text {
+                text: App.np-artists;
+                font-size: 13px;
+                color: Theme.muted;
+                overflow: elide;
+            }
+        }
+        Btn {
+            y: (parent.height - self.height) / 2;
+            icon: App.np-liked ? @image-url("icons/heart-fill.svg") : @image-url("icons/heart.svg");
+            tint: App.np-liked ? Theme.accent : Theme.text;
+            clicked => { App.np-like(); }
+        }
+        Rectangle {
+            width: 44px;
+            if App.buffering: Spinner {
+                size: 22px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+            }
+            if !App.buffering: Btn {
+                y: (parent.height - self.height) / 2;
+                icon: App.playing ? @image-url("icons/pause.svg") : @image-url("icons/play.svg");
+                icon-size: 24px;
+                clicked => { App.play-pause(); }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- player
+
+component PLyrics inherits Rectangle {
+    if App.lyrics-state == 0: Spinner {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+    if App.lyrics-state == 2: VerticalLayout {
+        alignment: center;
+        spacing: 10px;
+        Image {
+            source: @image-url("icons/lyrics.svg");
+            width: 40px;
+            height: 40px;
+            x: (parent.width - self.width) / 2;
+            colorize: Theme.faint;
+        }
+        Text {
+            text: @tr("Lyrics not available");
+            font-size: 18px;
+            font-weight: 700;
+            color: Theme.text;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: @tr("We couldn't find lyrics for this song.");
+            font-size: 14px;
+            color: Theme.muted;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+    if App.lyrics-state == 1: lf := Flickable {
+        viewport-width: self.width;
+        viewport-height: lv.preferred-height;
+        animate viewport-y { duration: 520ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        lv := VerticalLayout {
+            width: lf.width;
+            padding-top: lf.height * 0.3;
+            padding-bottom: lf.height * 0.55;
+            spacing: App.lyrics-synced ? 16px : 8px;
+            for l[i] in App.lyrics: Text {
+                property <bool> active: App.lyrics-synced && i == App.lyric-index;
+                property <bool> past: App.lyrics-synced && i < App.lyric-index;
+                text: l.text;
+                wrap: word-wrap;
+                font-size: App.lyrics-synced ? 25px : 18px;
+                font-weight: App.lyrics-synced ? 800 : 600;
+                letter-spacing: -0.3px;
+                color: !App.lyrics-synced ? #F2EEF8d0 : self.active ? #ffffff : self.past ? #ffffff40 : #ffffff80;
+                animate color { duration: 280ms; }
+                changed active => {
+                    if self.active {
+                        lf.viewport-y = max(min(0px, -(self.y - lf.height * 0.3)), -(lf.viewport-height - lf.height));
+                    }
+                }
+                TouchArea {
+                    clicked => {
+                        if App.lyrics-synced {
+                            App.seek-lyric(i);
+                        }
+                    }
+                }
+            }
+            if App.lyrics-source != "": Text {
+                text: @tr("Lyrics: {}", App.lyrics-source);
+                font-size: 11px;
+                color: Theme.faint;
+            }
+        }
+    }
+}
+
+component PQueue inherits Flickable {
+    viewport-width: self.width;
+    viewport-height: ql.preferred-height;
+    init => {
+        self.viewport-y = -max(0px, min(App.queue-index * 62px - 62px, ql.preferred-height - self.height));
+    }
+    ql := VerticalLayout {
+        width: root.width;
+        padding-top: 6px;
+        padding-bottom: 20px;
+        for t[i] in App.queue: Rectangle {
+            height: 62px;
+            border-radius: 10px;
+            background: t.playing ? Theme.accent.with-alpha(0.14) : (qa.pressed ? #ffffff0e : transparent);
+            qa := TouchArea {
+                clicked => { App.jump-queue(i); }
+            }
+            HorizontalLayout {
+                padding-left: 8px;
+                spacing: 12px;
+                Cover {
+                    width: 44px;
+                    height: 44px;
+                    y: 9px;
+                    r: 7px;
+                    source: t.cover;
+                    has: t.has-cover;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2px;
+                    horizontal-stretch: 1;
+                    Text {
+                        text: t.title;
+                        font-size: 15px;
+                        font-weight: 600;
+                        color: t.playing ? Theme.accent-hi : Theme.text;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: t.artists;
+                        font-size: 13px;
+                        color: Theme.muted;
+                        overflow: elide;
+                    }
+                }
+                if !t.playing: Btn {
+                    y: 9px;
+                    icon: @image-url("icons/play-next.svg");
+                    icon-size: 18px;
+                    tint: Theme.muted;
+                    clicked => { App.move-queue(i, -2); }
+                }
+                if !t.playing: Btn {
+                    y: 9px;
+                    icon: @image-url("icons/close.svg");
+                    icon-size: 16px;
+                    tint: Theme.muted;
+                    clicked => { App.remove-queue(i); }
+                }
+            }
+        }
+    }
+}
+
+component PlayerView inherits Rectangle {
+    in property <length> top;
+    in property <length> bot;
+    background: Theme.bg;
+    clip: true;
+    // trascina in giù la copertina per chiudere
+    out property <length> drag;
+    // bagliore col colore della copertina
+    Rectangle {
+        width: root.width * 1.7;
+        height: self.width;
+        x: (root.width - self.width) / 2;
+        y: root.top - self.height * 0.42;
+        background: @radial-gradient(circle, App.np-color.with-alpha(0.75) 0%, App.np-color.with-alpha(0.2) 45%, App.np-color.with-alpha(0) 70%);
+    }
+    VerticalLayout {
+        padding-top: root.top + 4px;
+        padding-bottom: root.bot + 14px;
+        padding-left: 20px;
+        padding-right: 20px;
+        HorizontalLayout {
+            height: 48px;
+            Btn {
+                y: 2px;
+                icon: @image-url("icons/chevron-down.svg");
+                icon-size: 26px;
+                clicked => { App.player-open = false; }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+                Seg {
+                    width: min(parent.width - 8px, 250px);
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    light: true;
+                    items: [@tr("Song"), @tr("Lyrics"), @tr("Queue")];
+                    current: M.ptab;
+                    picked(i) => { M.ptab = i; }
+                }
+            }
+            Btn {
+                y: 2px;
+                icon: @image-url("icons/more.svg");
+                clicked => { M.np-sheet = true; }
+            }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            min-height: 140px;
+            if M.ptab == 0: Rectangle {
+                property <length> s: min(self.width, self.height - 28px);
+                Cover {
+                    width: parent.s * (App.playing ? 1 : 0.88);
+                    height: self.width;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    r: 16px;
+                    source: App.np-cover;
+                    has: App.np-has-cover;
+                    drop-shadow-blur: 50px;
+                    drop-shadow-color: #000000b0;
+                    animate width { duration: 420ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                }
+                ca := TouchArea {
+                    moved => {
+                        if self.pressed {
+                            root.drag = max(0px, self.mouse-y - self.pressed-y + root.drag);
+                        }
+                    }
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                            if root.drag > 110px {
+                                App.player-open = false;
+                            }
+                            root.drag = 0px;
+                        }
+                    }
+                    double-clicked => { App.np-like(); }
+                }
+            }
+            if M.ptab == 1: PLyrics { }
+            if M.ptab == 2: PQueue { }
+        }
+        HorizontalLayout {
+            height: 66px;
+            spacing: 2px;
+            VerticalLayout {
+                alignment: center;
+                spacing: 2px;
+                horizontal-stretch: 1;
+                Text {
+                    text: App.np-title;
+                    font-size: 22px;
+                    font-weight: 800;
+                    letter-spacing: -0.3px;
+                    color: Theme.text;
+                    overflow: elide;
+                }
+                Text {
+                    text: App.np-album != "" ? App.np-artists + " · " + App.np-album : App.np-artists;
+                    font-size: 15px;
+                    color: Theme.muted;
+                    overflow: elide;
+                    TouchArea {
+                        clicked => { App.open-np-artist(); }
+                    }
+                }
+            }
+            Btn {
+                y: 11px;
+                icon: @image-url("icons/playlist-add.svg");
+                clicked => {
+                    M.pick-id = App.np-id;
+                    M.picker = true;
+                }
+            }
+            Btn {
+                y: 11px;
+                icon: App.np-liked ? @image-url("icons/heart-fill.svg") : @image-url("icons/heart.svg");
+                icon-size: 24px;
+                tint: App.np-liked ? Theme.accent : Theme.text;
+                clicked => { App.np-like(); }
+            }
+        }
+        Waveform {
+            height: 46px;
+            peaks: App.waveform;
+            progress: App.duration > 0 ? App.position / App.duration : 0;
+            seek(f) => { App.seek(f); }
+        }
+        HorizontalLayout {
+            height: 18px;
+            Text {
+                text: App.pos-text;
+                font-size: 12px;
+                color: Theme.muted;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Text {
+                text: App.dur-text;
+                font-size: 12px;
+                color: Theme.muted;
+            }
+        }
+        HorizontalLayout {
+            height: 92px;
+            alignment: space-between;
+            Btn {
+                y: (parent.height - self.height) / 2;
+                icon: @image-url("icons/shuffle.svg");
+                tint: App.shuffle ? Theme.accent-hi : Theme.faint;
+                clicked => { App.toggle-shuffle(); }
+            }
+            Btn {
+                y: (parent.height - self.height) / 2;
+                size: 56px;
+                icon: @image-url("icons/prev.svg");
+                icon-size: 30px;
+                clicked => { App.prev(); }
+            }
+            Rectangle {
+                width: 76px;
+                height: 76px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 38px;
+                background: pa.pressed ? Theme.accent.darker(0.15) : Theme.accent;
+                drop-shadow-blur: 24px;
+                drop-shadow-color: Theme.accent.with-alpha(0.45);
+                if !App.buffering: Image {
+                    source: App.playing ? @image-url("icons/pause.svg") : @image-url("icons/play.svg");
+                    width: 32px;
+                    height: 32px;
+                    x: (parent.width - self.width) / 2 + (App.playing ? 0px : 2px);
+                    y: (parent.height - self.height) / 2;
+                    colorize: Theme.on-accent;
+                }
+                if App.buffering: Spinner {
+                    size: 30px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                }
+                pa := TouchArea {
+                    clicked => { App.play-pause(); }
+                }
+            }
+            Btn {
+                y: (parent.height - self.height) / 2;
+                size: 56px;
+                icon: @image-url("icons/next.svg");
+                icon-size: 30px;
+                clicked => { App.next(); }
+            }
+            Btn {
+                y: (parent.height - self.height) / 2;
+                icon: App.repeat-one ? @image-url("icons/repeat-one.svg") : @image-url("icons/repeat.svg");
+                tint: App.repeat-one ? Theme.accent-hi : Theme.faint;
+                clicked => { App.toggle-repeat(); }
+            }
+        }
+        if M.ptab == 0 && root.height > 680px: VerticalLayout {
+            spacing: 8px;
+            padding-top: 2px;
+            Text {
+                text: @tr("WHEN THE QUEUE ENDS");
+                font-size: 11px;
+                font-weight: 700;
+                letter-spacing: 0.6px;
+                color: Theme.faint;
+                horizontal-alignment: center;
+            }
+            HorizontalLayout {
+                alignment: center;
+                Seg {
+                    width: min(parent.width, 330px);
+                    items: [@tr("Restart"), @tr("Similar songs"), @tr("Stop")];
+                    current: App.end-mode;
+                    picked(i) => { App.set-end-mode(i); }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- fogli dal basso
+
+component MenuRow inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> danger;
+    callback clicked();
+    height: 52px;
+    background: ta.pressed ? #ffffff12 : transparent;
+    HorizontalLayout {
+        padding-left: 20px;
+        padding-right: 20px;
+        spacing: 16px;
+        Image {
+            source: root.icon;
+            width: 22px;
+            height: 22px;
+            y: (parent.height - self.height) / 2;
+            colorize: root.danger ? Theme.danger : Theme.accent-hi;
+        }
+        Text {
+            text: root.text;
+            font-size: 16px;
+            color: root.danger ? Theme.danger : Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component SheetHead inherits HorizontalLayout {
+    in property <image> cover;
+    in property <bool> has-cover;
+    in property <string> title;
+    in property <string> subtitle;
+    padding: 16px;
+    padding-bottom: 12px;
+    spacing: 12px;
+    Cover {
+        width: 48px;
+        height: 48px;
+        r: 8px;
+        source: root.cover;
+        has: root.has-cover;
+    }
+    VerticalLayout {
+        alignment: center;
+        spacing: 2px;
+        horizontal-stretch: 1;
+        Text {
+            text: root.title;
+            font-size: 16px;
+            font-weight: 700;
+            color: Theme.text;
+            overflow: elide;
+        }
+        Text {
+            text: root.subtitle;
+            font-size: 13.5px;
+            color: Theme.muted;
+            overflow: elide;
+        }
+    }
+}
+
+component Sep inherits Rectangle {
+    height: 1px;
+    background: #ffffff12;
+}
+
+component SheetHost inherits Rectangle {
+    in property <bool> open;
+    in property <length> bot;
+    callback dismiss();
+    Rectangle {
+        background: #000000;
+        opacity: root.open ? 0.55 : 0;
+        animate opacity { duration: 220ms; }
+    }
+    if root.open: TouchArea {
+        clicked => { root.dismiss(); }
+    }
+    panel := Rectangle {
+        property <length> h: min(lay.preferred-height, root.height * 0.85);
+        x: 8px;
+        width: root.width - 16px;
+        height: self.h;
+        y: root.open ? root.height - self.h - root.bot - 8px : root.height + 30px;
+        animate y { duration: 300ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        border-radius: 18px;
+        background: #221C2C;
+        clip: true;
+        TouchArea { }
+        Flickable {
+            viewport-width: self.width;
+            viewport-height: lay.preferred-height;
+            lay := VerticalLayout {
+                width: panel.width;
+                padding-top: 4px;
+                padding-bottom: 6px;
+                @children
+            }
+        }
+    }
+}
+
+component NameDialog inherits Rectangle {
+    in property <string> title;
+    in property <string> initial;
+    in property <string> ok-text;
+    in property <length> top;
+    callback ok(string);
+    callback cancel();
+    background: #000000a8;
+    TouchArea {
+        clicked => { root.cancel(); }
+    }
+    Rectangle {
+        x: 20px;
+        width: root.width - 40px;
+        y: root.top + 70px;
+        height: dl.preferred-height;
+        border-radius: 20px;
+        background: Theme.surface2;
+        TouchArea { }
+        dl := VerticalLayout {
+            padding: 22px;
+            spacing: 16px;
+            Text {
+                text: root.title;
+                font-size: 19px;
+                font-weight: 800;
+                color: Theme.text;
+            }
+            Rectangle {
+                height: 50px;
+                border-radius: 12px;
+                background: Theme.surface;
+                border-width: 1.5px;
+                border-color: Theme.accent;
+                name := TextInput {
+                    x: 14px;
+                    width: parent.width - 28px;
+                    height: parent.height;
+                    text: root.initial;
+                    font-size: 16px;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    single-line: true;
+                    init => {
+                        self.focus();
+                        self.select-all();
+                    }
+                    accepted => { root.ok(self.text); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: end;
+                MPill {
+                    h: 42px;
+                    text: @tr("Cancel");
+                    clicked => { root.cancel(); }
+                }
+                MPill {
+                    h: 42px;
+                    text: root.ok-text;
+                    primary: true;
+                    clicked => { root.ok(name.text); }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- finestra
+
+export component PhoneWindow inherits Window {
+    in property <image> logo;
+    /// "Indietro" dalla home con la musica accesa: in secondo piano invece di chiudere
+    callback to-background();
+    title: "Drewzer";
+    icon: logo;
+    preferred-width: 400px;
+    preferred-height: 860px;
+    background: Theme.bg;
+    default-font-size: 14px;
+
+    property <length> top: root.safe-area-insets.top;
+    property <length> bot: root.safe-area-insets.bottom;
+    property <length> dock-h: 56px;
+    property <length> mini-h: App.has-track ? 62px : 0px;
+    property <int> cur-tab: App.page == 4 ? M.tab : App.page == 5 ? 4 : App.page;
+    // aprendo il player o un foglio la tastiera si chiude
+    property <bool> player-open: App.player-open;
+    changed player-open => { fs.focus(); }
+
+    fs := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Back || e.text == Key.Escape {
+                if App.dialog-open {
+                    App.dialog-open = false;
+                    return accept;
+                }
+                if M.renaming {
+                    M.renaming = false;
+                    return accept;
+                }
+                if M.picker {
+                    M.picker = false;
+                    return accept;
+                }
+                if M.sheet {
+                    M.sheet = false;
+                    return accept;
+                }
+                if M.np-sheet {
+                    M.np-sheet = false;
+                    return accept;
+                }
+                if App.player-open {
+                    App.player-open = false;
+                    return accept;
+                }
+                if App.page == 4 && App.can-back {
+                    App.back();
+                    return accept;
+                }
+                if App.page != 0 {
+                    M.tab = 0;
+                    App.nav(0);
+                    return accept;
+                }
+                if App.has-track {
+                    root.to-background();
+                    return accept;
+                }
+            }
+            if e.text == " " {
+                App.play-pause();
+                return accept;
+            }
+            reject
+        }
+
+        // pagine
+        Rectangle {
+            y: root.top;
+            height: root.height - root.top - root.bot - root.dock-h - root.mini-h;
+            clip: true;
+            if App.page == 0: HomePage { }
+            if App.page == 1: SearchPage {
+                done => { fs.focus(); }
+            }
+            if App.page == 2: ExplorePage { }
+            if App.page == 3: LibraryPage { }
+            if App.page == 4: DetailPage { }
+            if App.page == 5: SettingsPage { }
+        }
+        // fascia dietro la barra di stato
+        Rectangle {
+            y: 0;
+            height: root.top;
+            background: Theme.bg;
+        }
+        if App.has-track: MiniBar {
+            y: root.height - root.bot - root.dock-h - root.mini-h;
+            height: root.mini-h;
+        }
+        Dock {
+            y: root.height - root.bot - root.dock-h;
+            height: root.dock-h + root.bot;
+            pad-bottom: root.bot;
+            tab: root.cur-tab;
+        }
+    }
+
+    // player a tutto schermo: sale dal basso
+    if App.has-track: Rectangle {
+        y: App.player-open ? 0px : root.height;
+        height: root.height;
+        visible: self.y < root.height - 1px;
+        animate y { duration: 340ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        pv := PlayerView {
+            y: self.drag;
+            height: root.height;
+            top: root.top;
+            bot: root.bot;
+        }
+    }
+
+    // azioni di un brano
+    SheetHost {
+        open: M.sheet;
+        bot: root.bot;
+        dismiss => { M.sheet = false; }
+        SheetHead {
+            cover: M.trk.cover;
+            has-cover: M.trk.has-cover;
+            title: M.trk.title;
+            subtitle: M.trk.artists;
+        }
+        Sep { }
+        MenuRow {
+            text: @tr("Play next");
+            icon: @image-url("icons/play-next.svg");
+            clicked => {
+                App.play-next(M.trk.id);
+                M.sheet = false;
+            }
+        }
+        MenuRow {
+            text: @tr("Add to queue");
+            icon: @image-url("icons/queue.svg");
+            clicked => {
+                App.add-queue(M.trk.id);
+                M.sheet = false;
+            }
+        }
+        MenuRow {
+            text: @tr("Song radio");
+            icon: @image-url("icons/radio.svg");
+            clicked => {
+                App.radio(M.trk.id);
+                M.sheet = false;
+            }
+        }
+        MenuRow {
+            text: M.trk.liked ? @tr("Remove from Favorites") : @tr("Add to Favorites");
+            icon: M.trk.liked ? @image-url("icons/heart-fill.svg") : @image-url("icons/heart.svg");
+            clicked => {
+                App.toggle-like(M.trk.id);
+                M.sheet = false;
+            }
+        }
+        MenuRow {
+            text: @tr("Add to playlist");
+            icon: @image-url("icons/playlist-add.svg");
+            clicked => {
+                M.pick-id = M.trk.id;
+                M.sheet = false;
+                M.picker = true;
+            }
+        }
+        MenuRow {
+            text: M.trk.downloaded ? @tr("Downloaded") : @tr("Download");
+            icon: M.trk.downloaded ? @image-url("icons/downloaded.svg") : @image-url("icons/download.svg");
+            clicked => {
+                App.download(M.trk.id);
+                M.sheet = false;
+            }
+        }
+        if M.trk.album != "": MenuRow {
+            text: @tr("Go to album");
+            icon: @image-url("icons/disc.svg");
+            clicked => {
+                M.sheet = false;
+                App.go-album(M.trk.id);
+            }
+        }
+        MenuRow {
+            text: @tr("Go to artist");
+            icon: @image-url("icons/user.svg");
+            clicked => {
+                M.sheet = false;
+                App.go-artist(M.trk.id);
+            }
+        }
+        if M.trk-editable: MenuRow {
+            text: @tr("Remove from playlist");
+            icon: @image-url("icons/trash.svg");
+            danger: true;
+            clicked => {
+                App.remove-from-playlist(M.trk.id);
+                M.sheet = false;
+            }
+        }
+    }
+
+    // azioni del brano in riproduzione
+    SheetHost {
+        open: M.np-sheet;
+        bot: root.bot;
+        dismiss => { M.np-sheet = false; }
+        SheetHead {
+            cover: App.np-cover;
+            has-cover: App.np-has-cover;
+            title: App.np-title;
+            subtitle: App.np-artists;
+        }
+        Sep { }
+        MenuRow {
+            text: @tr("Song radio");
+            icon: @image-url("icons/radio.svg");
+            clicked => {
+                App.radio(App.np-id);
+                M.np-sheet = false;
+            }
+        }
+        MenuRow {
+            text: App.np-downloaded ? @tr("Downloaded") : @tr("Download");
+            icon: App.np-downloaded ? @image-url("icons/downloaded.svg") : @image-url("icons/download.svg");
+            clicked => {
+                App.np-download();
+                M.np-sheet = false;
+            }
+        }
+        if App.np-album != "": MenuRow {
+            text: @tr("Go to album");
+            icon: @image-url("icons/disc.svg");
+            clicked => {
+                M.np-sheet = false;
+                App.open-np-album();
+            }
+        }
+        MenuRow {
+            text: @tr("Go to artist");
+            icon: @image-url("icons/user.svg");
+            clicked => {
+                M.np-sheet = false;
+                App.open-np-artist();
+            }
+        }
+    }
+
+    // scelta della playlist
+    SheetHost {
+        open: M.picker;
+        bot: root.bot;
+        dismiss => { M.picker = false; }
+        HorizontalLayout {
+            padding-left: 20px;
+            height: 44px;
+            Text {
+                text: @tr("ADD TO PLAYLIST");
+                font-size: 12px;
+                font-weight: 700;
+                letter-spacing: 0.6px;
+                color: Theme.faint;
+                vertical-alignment: center;
+            }
+        }
+        for p in App.pick-playlists: MenuRow {
+            text: p.name;
+            icon: @image-url("icons/playlist-add.svg");
+            clicked => {
+                App.add-to-playlist(M.pick-id, p.id);
+                M.picker = false;
+            }
+        }
+        MenuRow {
+            text: @tr("New playlist…");
+            icon: @image-url("icons/plus.svg");
+            clicked => {
+                M.picker = false;
+                App.dialog-track = M.pick-id;
+                App.dialog-open = true;
+            }
+        }
+    }
+
+    if App.dialog-open: NameDialog {
+        top: root.top;
+        title: @tr("New playlist");
+        initial: @tr("My playlist");
+        ok-text: @tr("Create");
+        ok(t) => {
+            App.new-playlist(App.dialog-track, t);
+            App.dialog-open = false;
+            fs.focus();
+        }
+        cancel => {
+            App.dialog-open = false;
+            fs.focus();
+        }
+    }
+
+    if M.renaming: NameDialog {
+        top: root.top;
+        title: @tr("Rename playlist");
+        initial: App.d-title;
+        ok-text: @tr("Save");
+        ok(t) => {
+            App.rename-playlist(t);
+            M.renaming = false;
+            fs.focus();
+        }
+        cancel => {
+            M.renaming = false;
+            fs.focus();
+        }
+    }
+
+    // avvisi
+    toast := Rectangle {
+        property <int> serial: App.toast-serial;
+        property <bool> shown;
+        changed serial => {
+            self.shown = true;
+            hide-timer.running = true;
+            hide-timer.restart();
+        }
+        hide-timer := Timer {
+            interval: 2200ms;
+            running: false;
+            triggered => {
+                toast.shown = false;
+                self.running = false;
+            }
+        }
+        x: (root.width - self.width) / 2;
+        y: root.height - root.bot - root.dock-h - root.mini-h - (self.shown ? 64px : 30px);
+        width: min(tl.preferred-width + 40px, root.width - 32px);
+        height: 44px;
+        border-radius: 22px;
+        background: Theme.text;
+        opacity: self.shown ? 1 : 0;
+        animate opacity, y { duration: 260ms; easing: ease-out; }
+        tl := Text {
+            width: parent.width - 24px;
+            x: 12px;
+            height: parent.height;
+            text: App.toast;
+            font-size: 14px;
+            font-weight: 600;
+            color: Theme.on-accent;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    init => { fs.focus(); }
+}

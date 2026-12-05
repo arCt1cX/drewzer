@@ -1,4 +1,8 @@
-//! Controller: collega UI (Slint), motore audio, YouTube Music, libreria e testi.
+//! Controller: colleg            19 => self.with_app(|a| a.set_player_open(false)),
+            20 => self.nav_page(2),
+            21 => self.nav_page(3),
+            22 => self.nav_page(5),
+            24 => { UI (Slint), motore audio, YouTube Music, libreria e testi.
 //! Vive sul thread della UI; il lavoro di rete gira su tokio e torna qui con `ui()`.
 
 use crate::audio::engine::{self, Engine, Event, Source};
@@ -9,7 +13,9 @@ use crate::i18n::t as tr;
 use crate::lyrics::{self, Lyrics};
 use crate::model::*;
 use crate::yt::{self, Yt};
-use crate::{App, AppWindow, CardRow, LyricRow, PickRow, Shelf, Tray, TrackRow, images, sys};
+use crate::{App, CardRow, LyricRow, PhoneWindow, PickRow, Shelf, TrackRow, images, sys};
+#[cfg(not(target_os = "android"))]
+use crate::{AppWindow, Tray};
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -42,6 +48,23 @@ fn ui<F: FnOnce(&Rc<Ctl>) + Send + 'static>(f: F) {
         let c = CTL.with(|c| c.borrow().clone());
         if let Some(c) = c {
             f(&c);
+        }
+    });
+}
+
+/// Telefono: tasti della notifica / schermata di blocco / cuffie (PlaybackService.java).
+#[cfg(target_os = "android")]
+pub(crate) fn media_command(cmd: i32, arg: i64) {
+    ui(move |c| {
+        let playing = c.st.borrow().playing;
+        match cmd {
+            1 if !playing => c.play_pause(),
+            2 if playing => c.play_pause(),
+            6 => c.play_pause(),
+            3 => c.next(true),
+            4 => c.prev(),
+            5 => c.seek_to(arg as f64 / 1000.0),
+            _ => {}
         }
     });
 }
@@ -227,39 +250,95 @@ pub struct Ctl {
     rt: tokio::runtime::Handle,
     eng: Engine,
     st: RefCell<State>,
-    win: RefCell<Option<AppWindow>>,
+    win: RefCell<Option<Win>>,
+    /// interfaccia telefono (sempre su Android, sul PC con --phone)
+    phone: bool,
+    #[cfg(not(target_os = "android"))]
     tray: RefCell<Option<Tray>>,
     logo: Image,
     timer: slint::Timer,
     hidden_timer: slint::Timer,
+    #[cfg(not(target_os = "android"))]
     media: RefCell<Option<crate::media::Media>>,
+    #[cfg(not(target_os = "android"))]
     media_track: RefCell<String>,
+}
+
+/// La finestra: quella del PC oppure quella del telefono. Stesso `App`, layout diverso.
+enum Win {
+    #[cfg(not(target_os = "android"))]
+    Desk(AppWindow),
+    Phone(PhoneWindow),
+}
+
+impl Win {
+    fn app(&self) -> App<'_> {
+        match self {
+            #[cfg(not(target_os = "android"))]
+            Win::Desk(w) => w.global::<App>(),
+            Win::Phone(w) => w.global::<App>(),
+        }
+    }
+    fn theme(&self) -> crate::Theme<'_> {
+        match self {
+            #[cfg(not(target_os = "android"))]
+            Win::Desk(w) => w.global::<crate::Theme>(),
+            Win::Phone(w) => w.global::<crate::Theme>(),
+        }
+    }
+    fn window(&self) -> &slint::Window {
+        match self {
+            #[cfg(not(target_os = "android"))]
+            Win::Desk(w) => w.window(),
+            Win::Phone(w) => w.window(),
+        }
+    }
+    fn show(&self) -> Result<(), slint::PlatformError> {
+        match self {
+            #[cfg(not(target_os = "android"))]
+            Win::Desk(w) => w.show(),
+            Win::Phone(w) => w.show(),
+        }
+    }
+    fn hide(&self) -> Result<(), slint::PlatformError> {
+        match self {
+            #[cfg(not(target_os = "android"))]
+            Win::Desk(w) => w.hide(),
+            Win::Phone(w) => w.hide(),
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
 // Avvio
 // ---------------------------------------------------------------------------
 
-fn data_dir() -> PathBuf {
+#[cfg(not(target_os = "android"))]
+fn data_dir(name: &str) -> PathBuf {
     // portabile: accanto all'eseguibile se scrivibile
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            let d = dir.join("DrewzerData");
+            let d = dir.join(name);
             if std::fs::create_dir_all(&d).is_ok() && std::fs::write(d.join(".w"), b"1").is_ok() {
                 return d;
             }
         }
     }
     let base = directories::BaseDirs::new().map(|b| b.data_local_dir().to_path_buf()).unwrap_or_else(|| PathBuf::from("."));
-    base.join("Drewzer")
+    base.join(if name == "DrewzerData" { "Drewzer" } else { name })
 }
 
-pub fn run() -> anyhow::Result<()> {
-    let testing = std::env::args().any(|a| a == "--tour" || a == "--selftest");
+/// Avvio. `phone`: interfaccia telefono; `dir`: cartella dati (Android), altrimenti accanto all'exe.
+pub fn run(phone: bool, dir: Option<PathBuf>) -> anyhow::Result<()> {
+    // sul PC l'interfaccia telefono è un'istanza di prova: dati suoi, niente tray né tasti globali
+    let testing = phone || std::env::args().any(|a| a == "--tour" || a == "--selftest");
     if !testing && sys::signal_existing() {
         return Ok(());
     }
-    let data = data_dir();
+    #[cfg(not(target_os = "android"))]
+    let data = dir.unwrap_or_else(|| data_dir(if phone { "DrewzerPhoneData" } else { "DrewzerData" }));
+    #[cfg(target_os = "android")]
+    let data = dir.unwrap_or_else(|| PathBuf::from("/data/local/tmp/drewzer"));
     let img_dir = data.join("cache").join("img");
     let audio_dir = data.join("cache").join("audio");
     let dl_dir = data.join("Download");
@@ -294,17 +373,20 @@ pub fn run() -> anyhow::Result<()> {
         })?;
 
     let logo = Image::from_rgba8(sys::logo_pixels(64));
-    let ctl = Rc::new(Ctl::new(svc, rt.handle().clone(), eng, logo));
+    let ctl = Rc::new(Ctl::new(svc, rt.handle().clone(), eng, logo, phone));
     CTL.with(|c| *c.borrow_mut() = Some(ctl.clone()));
 
     if !testing {
         sys::listen_instances(|| ui(|c| c.show_window()));
     }
 
-    ctl.create_tray();
-    ctl.create_media_keys();
-    if !testing {
-        ctl.create_hotkeys();
+    #[cfg(not(target_os = "android"))]
+    if !phone {
+        ctl.create_tray();
+        ctl.create_media_keys();
+        if !testing {
+            ctl.create_hotkeys();
+        }
     }
     ctl.show_window();
     ctl.start_timer();
@@ -331,6 +413,7 @@ pub fn run() -> anyhow::Result<()> {
     slint::run_event_loop_until_quit()?;
     ctl.save_state();
     // chiusura ordinata: prima i controlli multimediali e l'audio, poi l'uscita
+    #[cfg(not(target_os = "android"))]
     if let Some(m) = ctl.media.borrow_mut().take() {
         m.close();
     }
@@ -340,12 +423,13 @@ pub fn run() -> anyhow::Result<()> {
 }
 
 impl Ctl {
-    fn new(svc: Arc<Svc>, rt: tokio::runtime::Handle, eng: Engine, logo: Image) -> Self {
+    fn new(svc: Arc<Svc>, rt: tokio::runtime::Handle, eng: Engine, logo: Image, phone: bool) -> Self {
         let db = &svc.db;
         let end_mode = EndMode::parse(&db.get_setting("end_mode").unwrap_or_default());
         let shuffle = db.get_setting("shuffle").as_deref() == Some("1");
         let repeat_one = db.get_setting("repeat_one").as_deref() == Some("1");
-        let volume: f32 = db.get_setting("volume").and_then(|v| v.parse().ok()).unwrap_or(0.8);
+        // sul telefono il volume lo decidono i tasti del telefono
+        let volume: f32 = if cfg!(target_os = "android") { 1.0 } else { db.get_setting("volume").and_then(|v| v.parse().ok()).unwrap_or(0.8) };
         let close_to_tray = db.get_setting("close_to_tray").as_deref() != Some("0");
         let eq_enabled = db.get_setting("eq_enabled").as_deref() != Some("0");
         let eq_preset: i32 = db.get_setting("eq_preset").and_then(|v| v.parse().ok()).unwrap_or(0);
@@ -429,11 +513,15 @@ impl Ctl {
             eng,
             st: RefCell::new(st),
             win: RefCell::new(None),
+            phone,
+            #[cfg(not(target_os = "android"))]
             tray: RefCell::new(None),
             logo,
             timer: slint::Timer::default(),
             hidden_timer: slint::Timer::default(),
+            #[cfg(not(target_os = "android"))]
             media: RefCell::new(None),
+            #[cfg(not(target_os = "android"))]
             media_track: RefCell::new(String::new()),
         }
     }
@@ -455,6 +543,15 @@ impl Ctl {
         if n == 1 && std::env::args().any(|a| a == "--en") {
             self.set_lang(1);
         }
+        // DREWZER_SHOTS=cartella: salva uno screenshot a ogni passo (controllo interfaccia)
+        if let Some(dir) = std::env::var_os("DREWZER_SHOTS") {
+            if let Some(w) = self.win.borrow().as_ref() {
+                if let Ok(px) = w.window().take_snapshot() {
+                    let path = std::path::Path::new(&dir).join(format!("tour-{n:02}.png"));
+                    let _ = image::save_buffer(&path, px.as_bytes(), px.width(), px.height(), image::ColorType::Rgba8);
+                }
+            }
+        }
         match n {
             2 => self.search_now("juice wrld".into()),
             6 => self.play_in("search", 0),
@@ -470,7 +567,10 @@ impl Ctl {
                 });
             }
             19 => self.with_app(|a| a.set_player_open(false)),
-            22 => {
+            20 => self.nav_page(2),
+            21 => self.nav_page(3),
+            22 => self.nav_page(5),
+            24 => {
                 self.eng.stop();
                 let _ = slint::quit_event_loop();
             }
@@ -514,7 +614,7 @@ impl Ctl {
             }
             11 => {
                 let ids = |c: &Ctl| c.st.borrow().queue.iter().take(5).map(|t| t.title.clone()).collect::<Vec<_>>();
-                self.selftest_log(format!("tasti multimediali attivi: {}", self.media.borrow().is_some()));
+                self.selftest_log(format!("tasti multimediali attivi: {}", cfg!(not(target_os = "android"))));
                 self.selftest_log(format!("coda prima: {:?} (qpos {})", ids(self), self.st.borrow().qpos));
                 self.move_queue(4, -2);
                 self.move_queue(2, 1);
@@ -582,7 +682,7 @@ impl Ctl {
 
     fn with_app(&self, f: impl FnOnce(&App)) {
         if let Some(w) = self.win.borrow().as_ref() {
-            f(&w.global::<App>());
+            f(&w.app());
         }
     }
 
@@ -590,6 +690,7 @@ impl Ctl {
     // Finestra e tray
     // -----------------------------------------------------------------------
 
+    #[cfg(not(target_os = "android"))]
     fn create_tray(self: &Rc<Self>) {
         let Ok(t) = Tray::new() else { return };
         t.set_logo(self.logo.clone());
@@ -613,6 +714,7 @@ impl Ctl {
     }
 
     /// Ctrl+Alt+↑/↓/M: volume di Drewzer (non quello di Windows) anche dentro un gioco.
+    #[cfg(not(target_os = "android"))]
     fn create_hotkeys(self: &Rc<Self>) {
         sys::global_hotkeys(|k| {
             ui(move |c| match k {
@@ -627,6 +729,7 @@ impl Ctl {
         (self.st.borrow().volume * 100.0).round() as i32
     }
 
+    #[cfg(not(target_os = "android"))]
     fn create_media_keys(self: &Rc<Self>) {
         let m = crate::media::Media::new(|b| {
             ui(move |c| {
@@ -645,6 +748,25 @@ impl Ctl {
         *self.media.borrow_mut() = m;
     }
 
+    /// Telefono: notifica di riproduzione / schermata di blocco (src/phone.rs).
+    #[cfg(target_os = "android")]
+    fn update_tray(&self) {
+        let st = self.st.borrow();
+        match st.cur.as_ref() {
+            Some(c) => crate::phone::update(
+                &c.title,
+                &c.artists,
+                c.album.as_deref().unwrap_or(""),
+                &c.thumb_big(),
+                st.playing,
+                (st.position * 1000.0) as i64,
+                (st.duration * 1000.0) as i64,
+            ),
+            None => crate::phone::stop(),
+        }
+    }
+
+    #[cfg(not(target_os = "android"))]
     fn update_tray(&self) {
         let st = self.st.borrow();
         if let Some(t) = self.tray.borrow().as_ref() {
@@ -669,15 +791,54 @@ impl Ctl {
             let _ = w.show();
             return;
         }
+        let _ = slint::select_bundled_translation(if crate::i18n::it() { "it" } else { "" });
+        #[cfg(not(target_os = "android"))]
+        let w = if self.phone { self.make_phone() } else { self.make_desk() };
+        #[cfg(target_os = "android")]
+        let w = self.make_phone();
+        let Some(w) = w else { return };
+        self.bind(&w);
+        *self.win.borrow_mut() = Some(w);
+        self.render_all();
+        if let Some(w) = self.win.borrow().as_ref() {
+            let _ = w.show();
+            sys::style_titlebar(w.window());
+        }
+        self.hidden_timer.stop();
+    }
+
+    fn make_phone(self: &Rc<Self>) -> Option<Win> {
+        let w = match PhoneWindow::new() {
+            Ok(w) => w,
+            Err(e) => {
+                log::error!("finestra: {e}");
+                return None;
+            }
+        };
+        w.set_logo(self.logo.clone());
+        w.on_to_background(|| {
+            #[cfg(target_os = "android")]
+            crate::move_to_back();
+        });
+        // sul PC la finestra telefono è solo una prova: chiuderla chiude il programma
+        #[cfg(not(target_os = "android"))]
+        w.window().on_close_requested(|| {
+            let _ = slint::quit_event_loop();
+            slint::CloseRequestResponse::HideWindow
+        });
+        Some(Win::Phone(w))
+    }
+
+    #[cfg(not(target_os = "android"))]
+    fn make_desk(self: &Rc<Self>) -> Option<Win> {
         let w = match AppWindow::new() {
             Ok(w) => w,
             Err(e) => {
                 log::error!("finestra: {e}");
-                return;
+                return None;
             }
         };
         w.set_logo(self.logo.clone());
-        let _ = slint::select_bundled_translation(if crate::i18n::it() { "it" } else { "" });
         {
             let me = Rc::downgrade(self);
             w.window().on_close_requested(move || {
@@ -739,14 +900,7 @@ impl Ctl {
                 }
             });
         }
-        self.bind(&w);
-        *self.win.borrow_mut() = Some(w);
-        self.render_all();
-        if let Some(w) = self.win.borrow().as_ref() {
-            let _ = w.show();
-            sys::style_titlebar(w.window());
-        }
-        self.hidden_timer.stop();
+        Some(Win::Desk(w))
     }
 
     /// X della finestra: in background (tray) oppure uscita, secondo le impostazioni.
@@ -790,8 +944,8 @@ impl Ctl {
     // Callback UI
     // -----------------------------------------------------------------------
 
-    fn bind(self: &Rc<Self>, w: &AppWindow) {
-        let a = w.global::<App>();
+    fn bind(self: &Rc<Self>, w: &Win) {
+        let a = w.app();
         macro_rules! cb {
             ($on:ident, |$c:ident $(, $arg:ident : $t:ty)*| $body:expr) => {{
                 let me = Rc::downgrade(self);
@@ -880,6 +1034,7 @@ impl Ctl {
         });
         cb!(on_clear_cache, |c| c.clear_cache());
         cb!(on_open_data_folder, |c| {
+            #[cfg(windows)]
             let _ = std::process::Command::new("explorer").arg(&c.svc.data_dir).spawn();
         });
     }
@@ -916,11 +1071,11 @@ impl Ctl {
         let i = self.accent_index();
         let (_, a, hi, lo) = ACCENTS[i];
         if let Some(w) = self.win.borrow().as_ref() {
-            let t = w.global::<crate::Theme>();
+            let t = w.theme();
             t.set_accent(rgb(a));
             t.set_accent_hi(rgb(hi));
             t.set_accent_lo(rgb(lo));
-            let app = w.global::<App>();
+            let app = w.app();
             app.set_accents(ModelRc::new(VecModel::from(ACCENTS.iter().map(|x| rgb(x.1)).collect::<Vec<_>>())));
             app.set_accent_names(ModelRc::new(VecModel::from((0..ACCENTS.len()).map(|i| ss(accent_name(i))).collect::<Vec<_>>())));
             app.set_accent_index(i as i32);
@@ -2848,6 +3003,8 @@ impl Ctl {
     fn seek_to(self: &Rc<Self>, secs: f64) {
         self.st.borrow_mut().position = secs;
         self.eng.seek(secs);
+        #[cfg(target_os = "android")]
+        self.update_tray();
         self.with_app(|a| {
             a.set_position(secs as f32);
             a.set_pos_text(ss(fmt_duration(secs as u32)));
@@ -2872,6 +3029,7 @@ impl Ctl {
         }
         self.eng.set_volume(v);
         self.with_app(|a| a.set_volume(v));
+        #[cfg(not(target_os = "android"))]
         if let Some(t) = self.tray.borrow().as_ref() {
             t.set_volume(self.vol_pct());
         }
@@ -3114,7 +3272,8 @@ impl Ctl {
             st.lyric_index = idx;
             (st.duration, ch, idx)
         };
-        if let Some(w) = self.win.borrow().as_ref() {
+        #[cfg(not(target_os = "android"))]
+        if let Some(Win::Desk(w)) = self.win.borrow().as_ref() {
             let m = w.window().is_maximized();
             if w.get_is_max() != m {
                 w.set_is_max(m);

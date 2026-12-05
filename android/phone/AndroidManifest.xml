@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Manifest di Drewzer per telefono (APK separato da quello TV: com.drewzer.app).
+     Impacchettato da android/package.sh; @VERSION_CODE@, @VERSION_NAME@ e @DEBUGGABLE@
+     vengono sostituiti dallo script. Il Java di Slint (tastiera, bordi dello schermo) si
+     carica in memoria dalla libreria; android/phone/java (servizio di riproduzione in
+     background) diventa classes.dex. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.drewzer.app"
+    android:versionCode="@VERSION_CODE@"
+    android:versionName="@VERSION_NAME@">
+
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <application
+        android:label="Drewzer"
+        android:icon="@mipmap/ic_launcher"
+        android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
+        android:hasCode="true"
+        android:debuggable="@DEBUGGABLE@"
+        android:extractNativeLibs="true">
+
+        <activity
+            android:name="android.app.NativeActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:screenOrientation="portrait"
+            android:windowSoftInputMode="adjustNothing"
+            android:configChanges="orientation|keyboardHidden|keyboard|navigation|screenSize|screenLayout|uiMode|density|smallestScreenSize|locale|layoutDirection|fontScale">
+            <meta-data android:name="android.app.lib_name" android:value="drewzer" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name="com.drewzer.app.PlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+    </application>
+</manifest>

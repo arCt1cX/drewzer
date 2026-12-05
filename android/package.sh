@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Impacchetta l'APK di Drewzer TV con android/AndroidManifest.xml (cargo-apk non sa mettere il banner).
+# Telefono: MANIFEST=android/phone/AndroidManifest.xml RES=android/phone-res TARGET_DIR=target/phone
 #
 #   android/package.sh <release|debug> <out.apk> <keystore> <password> <target-triple>...
 #
@@ -20,12 +21,27 @@ ver="$(grep -m1 '^version' "$root/Cargo.toml" | sed -E 's/.*"([^"]+)".*/\1/')"
 IFS=. read -r maj min pat <<< "${ver%%-*}"
 code=$((16777216 + maj * 100000 + min * 1000 + pat * 10))
 dbg=false; [ "$profile" = "debug" ] && dbg=true
+manifest="${MANIFEST:-$root/android/AndroidManifest.xml}"
+res="${RES:-$root/android/res}"
+tdir="${TARGET_DIR:-$root/target}"
+case "$tdir" in /*|[A-Za-z]:*) ;; *) tdir="$root/$tdir" ;; esac
 
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 sed -e "s/@VERSION_CODE@/$code/" -e "s/@VERSION_NAME@/$ver/" -e "s/@DEBUGGABLE@/$dbg/" \
-    "$root/android/AndroidManifest.xml" > "$tmp/AndroidManifest.xml"
+    "$manifest" > "$tmp/AndroidManifest.xml"
 
-"$bt/aapt$exe" package -f -M "$tmp/AndroidManifest.xml" -S "$root/android/res" -I "$jar" -F "$tmp/unaligned.apk"
+"$bt/aapt$exe" package -f -M "$tmp/AndroidManifest.xml" -S "$res" -I "$jar" -F "$tmp/unaligned.apk"
+
+# codice Java accanto al manifest (telefono: servizio di riproduzione) -> classes.dex
+jsrc="$(dirname "$manifest")/java"
+if [ -d "$jsrc" ]; then
+    javac="javac"; [ -n "${JAVA_HOME:-}" ] && javac="$JAVA_HOME/bin/javac"
+    d8="$bt/d8"; [ -f "$bt/d8.bat" ] && d8="$bt/d8.bat"
+    mkdir -p "$tmp/classes" "$tmp/dex"
+    "$javac" -nowarn -Xlint:-options -source 8 -target 8 -bootclasspath "$jar" -encoding UTF-8 -d "$tmp/classes" $(find "$jsrc" -name "*.java")
+    "$d8" --release --min-api 26 --lib "$jar" --output "$tmp/dex" $(find "$tmp/classes" -name "*.class")
+    (cd "$tmp/dex" && "$bt/aapt$exe" add "$tmp/unaligned.apk" classes.dex > /dev/null)
+fi
 
 mkdir -p "$tmp/stage"
 for t in "$@"; do
@@ -36,7 +52,7 @@ for t in "$@"; do
         x86_64-linux-android) abi=x86_64 ;;
         *) echo "target sconosciuto: $t" >&2; exit 1 ;;
     esac
-    so="$root/target/$t/$profile/libdrewzer.so"
+    so="$tdir/$t/$profile/libdrewzer.so"
     [ -f "$so" ] || { echo "manca $so" >&2; exit 1; }
     mkdir -p "$tmp/stage/lib/$abi"
     cp "$so" "$tmp/stage/lib/$abi/"

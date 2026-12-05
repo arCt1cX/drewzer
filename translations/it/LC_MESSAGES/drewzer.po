@@ -400,3 +400,39 @@ msgstr "Muto"
 
 msgid "Unmute"
 msgstr "Togli muto"
+
+msgid "Tap the magnifying glass below and look for a song, an artist or an album. The songs you play will show up here."
+msgstr "Tocca la lente qui sotto e cerca un brano, un artista o un album. I brani che ascolti compariranno qui."
+
+msgid "Songs, artists, albums"
+msgstr "Brani, artisti, album"
+
+msgid "Hold a song (or tap ⋯) and pick this playlist."
+msgstr "Tieni premuto un brano (o tocca ⋯) e scegli questa playlist."
+
+msgid "Pick a preset or move the sliders: bass on the left, treble on the right."
+msgstr "Scegli un preset o muovi i cursori: bassi a sinistra, alti a destra."
+
+msgid "Drewzer · music from YouTube Music · lyrics from LRCLIB · {}"
+msgstr "Drewzer · musica da YouTube Music · testi da LRCLIB · {}"
+
+msgid "Song"
+msgstr "Brano"
+
+msgid "WHEN THE QUEUE ENDS"
+msgstr "QUANDO LA CODA FINISCE"
+
+msgid "Remove from Favorites"
+msgstr "Togli dai Preferiti"
+
+msgid "Add to Favorites"
+msgstr "Aggiungi ai Preferiti"
+
+msgid "Add to playlist"
+msgstr "Aggiungi a una playlist"
+
+msgid "Rename playlist"
+msgstr "Rinomina playlist"
+
+msgid "Save"
+msgstr "Salva"
