@@ -90,6 +90,23 @@ fn android_main(app: android_activity::AndroidApp) {
     }
 }
 
+/// `std::__hash_memory` di libc++ (LLVM 20+, NDK 29): Skia precompilato la chiama, la libc++
+/// statica dell'NDK 27/28 non ce l'ha → senza questa l'APK si chiude appena aperto
+/// ("cannot locate symbol _ZNSt6__ndk113__hash_memoryEPKvm"). Basta un hash coerente: FNV-1a.
+#[cfg(all(target_os = "android", feature = "phone"))]
+#[unsafe(no_mangle)]
+#[allow(non_snake_case)]
+pub extern "C" fn _ZNSt6__ndk113__hash_memoryEPKvm(p: *const u8, len: usize) -> usize {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    if !p.is_null() {
+        // SAFETY: libc++ passa un puntatore a `len` byte leggibili
+        for &b in unsafe { std::slice::from_raw_parts(p, len) } {
+            h = (h ^ b as u64).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    h as usize
+}
+
 /// "Indietro" dalla home con la musica accesa: l'app va in secondo piano invece di chiudersi.
 #[cfg(all(target_os = "android", feature = "phone"))]
 pub(crate) fn move_to_back() {

@@ -117,12 +117,12 @@ jobs:
       - name: Build APK
         run: |
           export ANDROID_HOME="$ANDROID_SDK_ROOT"
-          # NDK 28+: Skia precompilato usa std::__hash_memory, che la libc++ dell'NDK 27 non ha
-          # (con la 27 l'app si chiude all'avvio: "cannot locate symbol _ZNSt6__ndk113__hash_memoryEPKvm")
-          NDK=$(ls -d "$ANDROID_SDK_ROOT"/ndk/28.* 2>/dev/null | sort -V | tail -n1)
+          # NDK 27 come la TV. Skia precompilato chiede std::__hash_memory (libc++ dell'NDK 29):
+          # lo definisce src/lib.rs, il controllo dopo la build verifica che non manchi nulla
+          NDK=$(ls -d "$ANDROID_SDK_ROOT"/ndk/27.* 2>/dev/null | sort -V | tail -n1)
           if [ -z "$NDK" ]; then
-            yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" > /dev/null
-            NDK="$ANDROID_SDK_ROOT/ndk/28.2.13676358"
+            yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" > /dev/null
+            NDK="$ANDROID_SDK_ROOT/ndk/27.2.12479018"
           fi
           echo "NDK: $NDK"
           export ANDROID_NDK_ROOT="$NDK" ANDROID_NDK="$NDK" ANDROID_NDK_HOME="$NDK"
