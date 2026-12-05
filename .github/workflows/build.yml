@@ -117,11 +117,14 @@ jobs:
       - name: Build APK
         run: |
           export ANDROID_HOME="$ANDROID_SDK_ROOT"
-          NDK=$(ls -d "$ANDROID_SDK_ROOT"/ndk/27.* 2>/dev/null | sort -V | tail -n1)
+          # NDK 28+: Skia precompilato usa std::__hash_memory, che la libc++ dell'NDK 27 non ha
+          # (con la 27 l'app si chiude all'avvio: "cannot locate symbol _ZNSt6__ndk113__hash_memoryEPKvm")
+          NDK=$(ls -d "$ANDROID_SDK_ROOT"/ndk/28.* 2>/dev/null | sort -V | tail -n1)
           if [ -z "$NDK" ]; then
-            yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" > /dev/null
-            NDK="$ANDROID_SDK_ROOT/ndk/27.2.12479018"
+            yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" > /dev/null
+            NDK="$ANDROID_SDK_ROOT/ndk/28.2.13676358"
           fi
+          echo "NDK: $NDK"
           export ANDROID_NDK_ROOT="$NDK" ANDROID_NDK="$NDK" ANDROID_NDK_HOME="$NDK"
           LLVM="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
           CLANG_INC=$(ls -d "$LLVM"/lib/clang/*/include | head -n1)
@@ -138,6 +141,12 @@ jobs:
           fi
           export CARGO_APK_RELEASE_KEYSTORE="$KS" CARGO_APK_RELEASE_KEYSTORE_PASSWORD="$PW"
           cargo apk build --lib --release --features phone --target aarch64-linux-android
+          # nessun simbolo C++ irrisolto: altrimenti l'APK si chiude appena aperto
+          SO=target/aarch64-linux-android/release/libdrewzer.so
+          if "$LLVM/bin/llvm-nm" -D --undefined-only "$SO" | grep -q "__ndk1"; then
+            "$LLVM/bin/llvm-nm" -D --undefined-only "$SO" | grep "__ndk1"
+            echo "::error::libdrewzer.so ha simboli libc++ mancanti"; exit 1
+          fi
           mkdir -p out
           MANIFEST=android/phone/AndroidManifest.xml RES=android/phone-res \
             bash android/package.sh release out/Drewzer.apk "$KS" "$PW" aarch64-linux-android

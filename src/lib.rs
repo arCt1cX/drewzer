@@ -74,6 +74,10 @@ static ANDROID_APP: std::sync::OnceLock<android_activity::AndroidApp> = std::syn
 #[unsafe(no_mangle)]
 fn android_main(app: android_activity::AndroidApp) {
     android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info).with_tag("drewzer"));
+    // un panic altrimenti chiude l'app senza lasciare traccia in logcat
+    std::panic::set_hook(Box::new(|info| {
+        log::error!("PANIC: {info}\n{}", std::backtrace::Backtrace::force_capture());
+    }));
     sys::set_locale(app.config().language(), app.config().country());
     let dir = app.internal_data_path().unwrap_or_else(|| std::path::PathBuf::from("/data/local/tmp/drewzer"));
     let _ = ANDROID_APP.set(app.clone());
