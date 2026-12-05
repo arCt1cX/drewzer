@@ -10,6 +10,8 @@ export { App, Theme, TrackRow, CardRow, Shelf, LyricRow, PickRow }
 global M {
     // foglio azioni di un brano
     in-out property <bool> sheet;
+    // +1 = togli il fuoco dal campo di ricerca (chiude la tastiera)
+    in-out property <int> blur;
     in-out property <TrackRow> trk;
     in-out property <bool> trk-editable;
     // foglio "aggiungi a playlist"
@@ -245,12 +247,16 @@ component Empty inherits VerticalLayout {
     spacing: 10px;
     padding: 40px;
     padding-top: 60px;
-    Image {
-        source: root.icon;
-        width: 44px;
-        height: 44px;
-        x: (parent.width - self.width) / 2;
-        colorize: Theme.faint;
+    // l'icona in un HorizontalLayout: con width fissa dentro il VerticalLayout limiterebbe
+    // la larghezza di tutta la colonna (testo schiacciato)
+    HorizontalLayout {
+        alignment: center;
+        Image {
+            source: root.icon;
+            width: 44px;
+            height: 44px;
+            colorize: Theme.faint;
+        }
     }
     Text {
         text: root.title;
@@ -286,7 +292,10 @@ component MTrack inherits Rectangle {
     height: 64px;
     background: t.pressed ? #ffffff0e : transparent;
     t := Tap {
-        tap => { App.play-in(root.list, root.index); }
+        tap => {
+            M.blur += 1;
+            App.play-in(root.list, root.index);
+        }
         long => {
             M.trk = root.trk;
             M.trk-editable = root.editable;
@@ -1994,6 +2003,9 @@ export component PhoneWindow inherits Window {
     // aprendo il player o un foglio la tastiera si chiude
     property <bool> player-open: App.player-open;
     changed player-open => { fs.focus(); }
+    property <int> blur: M.blur;
+    changed blur => { fs.focus(); }
+    changed cur-tab => { fs.focus(); }
 
     fs := FocusScope {
         key-pressed(e) => {

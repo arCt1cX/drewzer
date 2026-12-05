@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- icona piccola della notifica (Android la vuole a un colore): le 4 barre del logo -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="3" android:strokeLineCap="round"
+        android:pathData="M4.5,10.3L4.5,13.7M9.5,5.9L9.5,18.1M14.5,8.2L14.5,15.8M19.5,4.3L19.5,19.7" />
+</vector>

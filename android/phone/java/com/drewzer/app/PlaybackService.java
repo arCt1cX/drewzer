@@ -177,7 +177,8 @@ public class PlaybackService extends Service {
                 .build());
 
         Notification.Builder nb = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, CHANNEL) : new Notification.Builder(this);
-        nb.setSmallIcon(getApplicationInfo().icon)
+        int icon = getResources().getIdentifier("ic_notif", "drawable", getPackageName());
+        nb.setSmallIcon(icon != 0 ? icon : getApplicationInfo().icon)
                 .setContentTitle(sTitle)
                 .setContentText(sArtist)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
