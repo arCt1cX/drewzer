@@ -425,7 +425,7 @@ impl Ctl {
         let shuffle = db.get_setting("shuffle").as_deref() == Some("1");
         let repeat_one = db.get_setting("repeat_one").as_deref() == Some("1");
         // sul telefono il volume lo decidono i tasti del telefono
-        let volume: f32 = if cfg!(target_os = "android") { 1.0 } else { db.get_setting("volume").and_then(|v| v.parse().ok()).unwrap_or(0.8) };
+        let volume: f32 = if cfg!(target_os = "android") || phone { 1.0 } else { db.get_setting("volume").and_then(|v| v.parse().ok()).unwrap_or(0.8) };
         let close_to_tray = db.get_setting("close_to_tray").as_deref() != Some("0");
         let eq_enabled = db.get_setting("eq_enabled").as_deref() != Some("0");
         let eq_preset: i32 = db.get_setting("eq_preset").and_then(|v| v.parse().ok()).unwrap_or(0);
@@ -549,7 +549,10 @@ impl Ctl {
             }
         }
         match n {
-            2 => self.search_now("juice wrld".into()),
+            2 => {
+                self.with_app(|a| a.set_query("juice wrld".into()));
+                self.search_now("juice wrld".into());
+            }
             6 => self.play_in("search", 0),
             8 => self.nav_page(0),
             11 => {
