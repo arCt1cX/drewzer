@@ -10,8 +10,11 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-/// Dopo quanto tempo senza nuovi dati una lettura rinuncia.
-const STALL_TIMEOUT: Duration = Duration::from_secs(20);
+/// Dopo quanto tempo senza nuovi dati una lettura rinuncia. Più lungo dell'attesa del
+/// downloader (`yt::Inner::fill`, 60 s senza progressi): è lui a decidere quando la rete è
+/// persa; questo è solo il paracadute se il download muore senza dirlo. Un'interruzione di
+/// rete breve (es. telefono che passa dal Wi-Fi ai dati) non deve far saltare il brano.
+const STALL_TIMEOUT: Duration = Duration::from_secs(75);
 
 /// Oltre questa dimensione lo stream va su disco (una canzone normale è 3-10 MB,
 /// un video di 24 ore ~1.4 GB).

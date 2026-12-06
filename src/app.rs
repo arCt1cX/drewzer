@@ -210,6 +210,8 @@ pub struct State {
     /// Buffer di rete passati al motore dall'ultimo cambio brano.
     cur_buf: Vec<Arc<StreamBuf>>,
     errors_in_row: u32,
+    /// Riprese dello stesso brano dopo un'interruzione di rete a metà (vedi `Event::Error`).
+    resumes: u32,
     np_color: u32,
     waveform: Vec<f32>,
 
@@ -479,6 +481,7 @@ impl Ctl {
             prefetch: None,
             cur_buf: Vec::new(),
             errors_in_row: 0,
+            resumes: 0,
             np_color: 0x6B3FA0,
             waveform: vec![],
             lyrics: Lyrics::default(),
@@ -2436,6 +2439,7 @@ impl Ctl {
             st.duration = t.duration as f64;
             st.waveform.clear();
             st.lyric_index = -1;
+            st.resumes = 0;
             // ferma tutti i download dati al motore (anche il brano gapless in attesa):
             // un buffer abbandonato non deve mai tenere bloccato il motore
             for b in st.cur_buf.drain(..) {
@@ -2592,6 +2596,7 @@ impl Ctl {
                         st.duration = st.cur.as_ref().map(|t| t.duration as f64).unwrap_or(0.0);
                         st.waveform.clear();
                         st.lyric_index = -1;
+                        st.resumes = 0;
                         st.cur.clone()
                     };
                     if let Some(t) = t {
@@ -2652,6 +2657,9 @@ impl Ctl {
                     return;
                 }
                 log::warn!("errore riproduzione: {msg}");
+                if self.resume_after_error() {
+                    return;
+                }
                 let n = {
                     let mut st = self.st.borrow_mut();
                     st.errors_in_row += 1;
@@ -2676,6 +2684,51 @@ impl Ctl {
                 }
             }
         }
+    }
+
+    /// Brano interrotto a metà (di solito la rete: telefono che passa dal Wi-Fi di casa ai dati
+    /// in macchina, galleria…): invece di saltare al successivo riprende lo stesso brano dal
+    /// punto in cui era, dopo una breve attesa perché la rete torni. Falso se non è il caso
+    /// (brano mai partito, troppi tentativi): allora vale la gestione normale (salta).
+    fn resume_after_error(self: &Rc<Self>) -> bool {
+        let (pos, dur, tries, t) = {
+            let st = self.st.borrow();
+            (st.position, st.duration, st.resumes, st.cur.clone())
+        };
+        let Some(t) = t else { return false };
+        if pos < 2.0 || tries >= 5 || (dur > 0.0 && pos > dur - 2.0) {
+            return false;
+        }
+        // file locale: riprovare non serve (non è la rete)
+        let local = self.svc.db.download_path(&t.id).map(PathBuf::from).is_some_and(|p| p.exists())
+            || self.svc.audio_dir.join(format!("{}.m4a", t.id)).exists();
+        if local {
+            return false;
+        }
+        // chiave nuova subito: gli eventi del tentativo fallito (es. `Finished` quando l'uscita
+        // si svuota) non devono fermare la riproduzione mentre aspettiamo
+        let key = self.new_key();
+        {
+            let mut st = self.st.borrow_mut();
+            st.resumes += 1;
+            st.cur_key = key;
+            for b in st.cur_buf.drain(..) {
+                b.cancel();
+            }
+        }
+        log::info!("riprendo \"{}\" da {pos:.1} s (tentativo {})", t.title, tries + 1);
+        self.with_app(|a| a.set_buffering(true));
+        let wait = Duration::from_millis([1000, 2000, 4000, 6000, 8000][tries as usize]);
+        let me = Rc::downgrade(self);
+        slint::Timer::single_shot(wait, move || {
+            if let Some(c) = me.upgrade() {
+                // nel frattempo l'utente ha cambiato brano: niente da fare
+                if c.st.borrow().cur_key == key {
+                    c.open_source(t, key, false, pos);
+                }
+            }
+        });
+        true
     }
 
     /// Indice del prossimo brano secondo ripetizione / "quando finisce".

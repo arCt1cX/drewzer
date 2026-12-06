@@ -492,11 +492,20 @@ impl Inner {
     }
 
     /// Scarica lo stream in `buf` a blocchi (Range), primo blocco piccolo per partire subito.
+    ///
+    /// Sul telefono la rete può sparire per qualche secondo (Wi-Fi di casa che si perde salendo
+    /// in macchina, galleria, cambio cella): invece di rinunciare dopo pochi tentativi si riprova
+    /// finché la rete torna, fino a `NO_PROGRESS` senza ricevere nulla. Gli errori HTTP veri
+    /// (403, 404…) invece non si risolvono aspettando: lì si rinuncia dopo pochi tentativi.
     pub async fn fill(&self, url: &str, buf: std::sync::Arc<crate::audio::stream::StreamBuf>) {
+        const NO_PROGRESS: std::time::Duration = std::time::Duration::from_secs(60);
+        const MIN_CHUNK: u64 = 256 * 1024;
         let size = buf.total();
         let mut pos = 0u64;
         let mut chunk = 384 * 1024u64;
-        let mut retries = 0;
+        let mut net_fails = 0u32;
+        let mut http_fails = 0u32;
+        let mut last_progress = std::time::Instant::now();
         while pos < size {
             if buf.is_cancelled() {
                 return;
@@ -509,11 +518,11 @@ impl Inner {
                 .header("Range", format!("bytes={pos}-{end}"))
                 .send()
                 .await;
-            let ok = match res {
+            let mut got = 0u64;
+            let complete = match res {
                 Ok(r) if r.status().is_success() => {
                     use futures_util::StreamExt;
                     let mut s = r.bytes_stream();
-                    let mut got = 0u64;
                     let mut fine = true;
                     while let Some(part) = s.next().await {
                         if buf.is_cancelled() {
@@ -524,34 +533,56 @@ impl Inner {
                                 got += b.len() as u64;
                                 buf.push(&b);
                             }
-                            Err(_) => {
+                            Err(e) => {
+                                log::warn!("download stream interrotto a {} KB: {e}", (pos + got) >> 10);
                                 fine = false;
                                 break;
                             }
                         }
                     }
-                    pos += got;
+                    if fine {
+                        http_fails = 0;
+                    }
+                    if !fine || got == 0 {
+                        net_fails += 1;
+                    }
                     fine && got > 0
                 }
                 Ok(r) => {
                     log::warn!("download stream: HTTP {}", r.status());
+                    http_fails += 1;
                     false
                 }
                 Err(e) => {
                     log::warn!("download stream: {e}");
+                    net_fails += 1;
                     false
                 }
             };
-            if ok {
-                retries = 0;
+            pos += got;
+            if got > 0 {
+                // anche un blocco interrotto a metà è un progresso: la rete c'è
+                last_progress = std::time::Instant::now();
+                net_fails = 0;
+            }
+            if complete {
                 chunk = (chunk * 2).min(4 * 1024 * 1024);
-            } else {
-                retries += 1;
-                if retries > 4 {
-                    buf.fail("download interrotto".into());
+                continue;
+            }
+            if http_fails > 4 || last_progress.elapsed() > NO_PROGRESS {
+                buf.fail("download interrotto".into());
+                return;
+            }
+            // rete lenta o instabile: blocchi più piccoli (il timeout vale per tutta la richiesta)
+            chunk = (chunk / 2).max(MIN_CHUNK);
+            let tries = net_fails.max(http_fails).max(1) as u64;
+            let wait = std::time::Duration::from_millis((400 * tries).min(2000));
+            let t0 = std::time::Instant::now();
+            while t0.elapsed() < wait {
+                if buf.is_cancelled() {
                     return;
                 }
-                tokio::time::sleep(std::time::Duration::from_millis(400 * retries)).await;
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             }
         }
         buf.finish();
