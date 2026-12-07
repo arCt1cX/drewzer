@@ -10,8 +10,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-/// Dopo quanto tempo senza nuovi dati una lettura rinuncia.
-const STALL_TIMEOUT: Duration = Duration::from_secs(20);
+/// Dopo quanto tempo senza nuovi dati una lettura (e il download) rinuncia. Lungo: col telefono
+/// in auto la rete mobile può mancare a lungo (gallerie, campagna) e il brano deve aspettare,
+/// non essere saltato. Il motore non resta bloccato: cambiare brano annulla il buffer.
+pub const STALL_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// Oltre questa dimensione lo stream va su disco (una canzone normale è 3-10 MB,
 /// un video di 24 ore ~1.4 GB).

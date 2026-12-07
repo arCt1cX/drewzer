@@ -496,7 +496,10 @@ impl Inner {
         let size = buf.total();
         let mut pos = 0u64;
         let mut chunk = 384 * 1024u64;
-        let mut retries = 0;
+        let mut retries = 0u64;
+        // In auto / in giro la rete mobile sparisce anche per decine di secondi: si riprova
+        // finché arrivano dati e si rinuncia (= brano saltato) solo dopo un lungo blocco totale.
+        let mut last_progress = std::time::Instant::now();
         while pos < size {
             if buf.is_cancelled() {
                 return;
@@ -531,6 +534,9 @@ impl Inner {
                         }
                     }
                     pos += got;
+                    if got > 0 {
+                        last_progress = std::time::Instant::now();
+                    }
                     fine && got > 0
                 }
                 Ok(r) => {
@@ -547,11 +553,13 @@ impl Inner {
                 chunk = (chunk * 2).min(4 * 1024 * 1024);
             } else {
                 retries += 1;
-                if retries > 4 {
+                if last_progress.elapsed() > crate::audio::stream::STALL_TIMEOUT {
                     buf.fail("download interrotto".into());
                     return;
                 }
-                tokio::time::sleep(std::time::Duration::from_millis(400 * retries)).await;
+                // più piccolo dopo un errore: su rete lenta un blocco da 4 MB può non finire mai
+                chunk = 384 * 1024;
+                tokio::time::sleep(std::time::Duration::from_millis((400 * retries).min(3000))).await;
             }
         }
         buf.finish();

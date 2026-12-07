@@ -18,6 +18,8 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
+import android.view.KeyEvent;
 
 import java.io.InputStream;
 import java.net.HttpURLConnection;
@@ -47,6 +49,8 @@ public class PlaybackService extends Service {
     private static String sTitle = "", sArtist = "", sAlbum = "", sCover = "";
     private static boolean sPlaying;
     private static long sPos, sDur;
+    /** Quando è stata misurata sPos (elapsedRealtime): l'auto calcola da qui la posizione. */
+    private static long sPosAt;
     private static Bitmap sArt;
     private static String sArtFor = "";
 
@@ -60,6 +64,7 @@ public class PlaybackService extends Service {
         main.post(new Runnable() {
             public void run() {
                 sTitle = title; sArtist = artist; sAlbum = album; sPlaying = playing; sPos = posMs; sDur = durMs;
+                sPosAt = SystemClock.elapsedRealtime();
                 if (!cover.equals(sCover)) {
                     sCover = cover;
                     loadArt(cover);
@@ -129,6 +134,11 @@ public class PlaybackService extends Service {
             @Override public void onSkipToPrevious() { send(CMD_PREV, 0); }
             @Override public void onSeekTo(long pos) { send(CMD_SEEK, pos); }
             @Override public void onStop() { send(CMD_PAUSE, 0); }
+            @Override public boolean onMediaButtonEvent(Intent intent) {
+                KeyEvent ke = intent == null ? null : (KeyEvent) intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
+                if (ke == null) return super.onMediaButtonEvent(intent);
+                return mediaKey(ke) || super.onMediaButtonEvent(intent);
+            }
         });
         Intent launch = getPackageManager().getLaunchIntentForPackage(getPackageName());
         if (launch != null) {
@@ -138,6 +148,63 @@ public class PlaybackService extends Service {
         PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
         wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "drewzer:playback");
         wake.setReferenceCounted(false);
+    }
+
+    // tasti media (auto via Bluetooth/USB, cuffie)
+    private static final long TOGGLE_WINDOW_MS = 500, REPEAT_MS = 700;
+    private int lastKey;
+    private long lastKeyAt;
+    private boolean togglePending;
+    private final Runnable toggleNow = new Runnable() {
+        public void run() {
+            togglePending = false;
+            send(CMD_TOGGLE, 0);
+        }
+    };
+
+    /**
+     * Tasti media gestiti qui invece che da MediaSession.Callback di sistema: quello considera
+     * DUE play/pausa ravvicinati come "brano successivo" (doppio tocco delle cuffie). Molte
+     * autoradio mandano play/pausa due volte di fila (al collegamento, toccando il loro schermo)
+     * e la canzone cambiava da sola. Qui un doppio play/pausa non fa nulla, uno solo mette in
+     * pausa / riprende; play, pausa, avanti e indietro ripetuti subito (stesso tasto inviato due
+     * volte) contano una volta sola.
+     */
+    private boolean mediaKey(KeyEvent ke) {
+        int code = ke.getKeyCode();
+        switch (code) {
+            case KeyEvent.KEYCODE_MEDIA_PLAY: case KeyEvent.KEYCODE_MEDIA_PAUSE: case KeyEvent.KEYCODE_MEDIA_STOP:
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE: case KeyEvent.KEYCODE_HEADSETHOOK:
+            case KeyEvent.KEYCODE_MEDIA_NEXT: case KeyEvent.KEYCODE_MEDIA_PREVIOUS:
+                break;
+            default:
+                return false;
+        }
+        // solo la pressione (non il rilascio né la ripetizione del tasto tenuto premuto)
+        if (ke.getAction() != KeyEvent.ACTION_DOWN || ke.getRepeatCount() > 0) return true;
+        long now = SystemClock.uptimeMillis();
+        if (code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || code == KeyEvent.KEYCODE_HEADSETHOOK) {
+            if (togglePending) {
+                // secondo play/pausa entro la finestra: si annullano, niente salto di brano
+                main.removeCallbacks(toggleNow);
+                togglePending = false;
+            } else {
+                togglePending = true;
+                main.postDelayed(toggleNow, TOGGLE_WINDOW_MS);
+            }
+            return true;
+        }
+        boolean dup = code == lastKey && now - lastKeyAt < REPEAT_MS;
+        lastKey = code;
+        lastKeyAt = now;
+        if (dup) return true;
+        switch (code) {
+            case KeyEvent.KEYCODE_MEDIA_PLAY: send(CMD_PLAY, 0); break;
+            case KeyEvent.KEYCODE_MEDIA_PAUSE: case KeyEvent.KEYCODE_MEDIA_STOP: send(CMD_PAUSE, 0); break;
+            case KeyEvent.KEYCODE_MEDIA_NEXT: send(CMD_NEXT, 0); break;
+            case KeyEvent.KEYCODE_MEDIA_PREVIOUS: send(CMD_PREV, 0); break;
+        }
+        return true;
     }
 
     private static void send(int cmd, long arg) {
@@ -173,7 +240,7 @@ public class PlaybackService extends Service {
         session.setPlaybackState(new PlaybackState.Builder()
                 .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
                         | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_SEEK_TO)
-                .setState(sPlaying ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, sPos, sPlaying ? 1f : 0f)
+                .setState(sPlaying ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, sPos, sPlaying ? 1f : 0f, sPosAt)
                 .build());
 
         Notification.Builder nb = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, CHANNEL) : new Notification.Builder(this);

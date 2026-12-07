@@ -2613,6 +2613,8 @@ impl Ctl {
                 if self.st.borrow().cur_key == key {
                     self.st.borrow_mut().errors_in_row = 0;
                     self.with_app(|a| a.set_buffering(false));
+                    // l'audio parte adesso (dopo il caricamento): posizione giusta per auto/lock screen
+                    self.update_tray();
                 }
             }
             Event::Duration { key, secs } => {
@@ -2622,6 +2624,7 @@ impl Ctl {
                         a.set_duration(secs as f32);
                         a.set_dur_text(ss(fmt_duration(secs as u32)));
                     });
+                    self.update_tray();
                 }
             }
             Event::NearEnd { key } => {
