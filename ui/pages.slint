@@ -553,6 +553,63 @@ export component SettingsPage inherits Page {
         Card {
             VerticalLayout {
                 padding: 26px;
+                spacing: 18px;
+                SectionTitle { text: @tr("iPhone"); }
+                SettingRow {
+                    title: @tr("Play on the iPhone through this PC");
+                    text: App.bridge-status;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: end;
+                        Pill {
+                            text: App.bridge-qr-open ? @tr("Hide QR") : App.bridge-on ? @tr("Show QR") : @tr("Connect iPhone");
+                            primary: !App.bridge-on;
+                            y: (parent.height - self.height) / 2;
+                            clicked => {
+                                if App.bridge-qr-open {
+                                    App.bridge-qr-close();
+                                } else {
+                                    App.bridge-link();
+                                }
+                            }
+                        }
+                        if App.bridge-on: Pill {
+                            text: @tr("Disconnect");
+                            y: (parent.height - self.height) / 2;
+                            clicked => { App.bridge-unlink(); }
+                        }
+                    }
+                }
+                if App.bridge-qr-open: HorizontalLayout {
+                    spacing: 24px;
+                    alignment: start;
+                    Rectangle {
+                        width: 236px;
+                        height: 236px;
+                        border-radius: 14px;
+                        background: white;
+                        clip: true;
+                        Image {
+                            source: App.bridge-qr;
+                            width: 220px;
+                            height: 220px;
+                            image-rendering: pixelated;
+                        }
+                    }
+                    Text {
+                        text: @tr("On the iPhone open Drewzer (the app on the home screen), go to Settings → Connect to PC and point the camera at this code. Keep the code to yourself: whoever scans it can play music through this PC. Disconnect makes it useless.");
+                        font-size: 13px;
+                        color: Theme.muted;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                }
+            }
+        }
+        Card {
+            VerticalLayout {
+                padding: 26px;
                 spacing: 22px;
                 SectionTitle { text: @tr("Storage and data"); }
                 SettingRow {

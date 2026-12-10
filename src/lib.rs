@@ -3,6 +3,8 @@
 #[macro_use]
 mod i18n;
 pub mod audio;
+#[cfg(not(target_os = "android"))]
+mod bridge;
 mod db;
 mod images;
 mod lyrics;

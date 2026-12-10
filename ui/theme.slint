@@ -163,6 +163,11 @@ export global App {
     in property <string> cache-size;
     in property <string> data-dir;
     in property <string> ram-text;
+    // ponte per l'iPhone (PWA): attivo, stato, QR da inquadrare
+    in property <bool> bridge-on;
+    in property <string> bridge-status;
+    in property <bool> bridge-qr-open;
+    in property <image> bridge-qr;
 
     // ---- feedback ----
     in property <string> toast;
@@ -230,4 +235,7 @@ export global App {
     callback set-lang(int);
     callback clear-cache();
     callback open-data-folder();
+    callback bridge-link();
+    callback bridge-unlink();
+    callback bridge-qr-close();
 }

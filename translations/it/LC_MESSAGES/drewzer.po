@@ -436,3 +436,24 @@ msgstr "Rinomina playlist"
 
 msgid "Save"
 msgstr "Salva"
+
+msgid "iPhone"
+msgstr "iPhone"
+
+msgid "Play on the iPhone through this PC"
+msgstr "Musica sull'iPhone tramite questo PC"
+
+msgid "Connect iPhone"
+msgstr "Collega iPhone"
+
+msgid "Show QR"
+msgstr "Mostra QR"
+
+msgid "Hide QR"
+msgstr "Nascondi QR"
+
+msgid "Disconnect"
+msgstr "Scollega"
+
+msgid "On the iPhone open Drewzer (the app on the home screen), go to Settings → Connect to PC and point the camera at this code. Keep the code to yourself: whoever scans it can play music through this PC. Disconnect makes it useless."
+msgstr "Sull'iPhone apri Drewzer (l'app nella schermata Home), vai in Impostazioni → Collega al PC e inquadra questo codice. Non mostrarlo ad altri: chi lo inquadra può ascoltare musica tramite questo PC. «Scollega» lo rende inutile."

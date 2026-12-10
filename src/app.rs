@@ -258,6 +258,9 @@ pub struct Ctl {
     media: RefCell<Option<crate::media::Media>>,
     #[cfg(not(target_os = "android"))]
     media_track: RefCell<String>,
+    /// ponte per l'iPhone (PWA)
+    #[cfg(not(target_os = "android"))]
+    bridge: RefCell<BridgeUi>,
 }
 
 /// La finestra: quella del PC oppure quella del telefono. Stesso `App`, layout diverso.
@@ -382,6 +385,7 @@ pub fn run(phone: bool, dir: Option<PathBuf>) -> anyhow::Result<()> {
         ctl.create_media_keys();
         if !testing {
             ctl.create_hotkeys();
+            ctl.bridge_start();
         }
     }
     ctl.show_window();
@@ -427,6 +431,8 @@ impl Ctl {
         // sul telefono il volume lo decidono i tasti del telefono
         let volume: f32 = if cfg!(target_os = "android") || phone { 1.0 } else { db.get_setting("volume").and_then(|v| v.parse().ok()).unwrap_or(0.8) };
         let close_to_tray = db.get_setting("close_to_tray").as_deref() != Some("0");
+        #[cfg(not(target_os = "android"))]
+        let bridge_key = db.get_setting("bridge_key").filter(|k| crate::bridge::valid_key(k));
         let eq_enabled = db.get_setting("eq_enabled").as_deref() != Some("0");
         let eq_preset: i32 = db.get_setting("eq_preset").and_then(|v| v.parse().ok()).unwrap_or(0);
         let mut eq_gains = [0.0f32; 10];
@@ -519,6 +525,8 @@ impl Ctl {
             media: RefCell::new(None),
             #[cfg(not(target_os = "android"))]
             media_track: RefCell::new(String::new()),
+            #[cfg(not(target_os = "android"))]
+            bridge: RefCell::new(BridgeUi { key: bridge_key, status: None, qr_open: false, task: None }),
         }
     }
 
@@ -1032,6 +1040,15 @@ impl Ctl {
             c.toast(tf!("Color: {}", "Colore: {}", accent_name(i)));
         });
         cb!(on_clear_cache, |c| c.clear_cache());
+        #[cfg(not(target_os = "android"))]
+        {
+            cb!(on_bridge_link, |c| c.bridge_link());
+            cb!(on_bridge_unlink, |c| c.bridge_unlink());
+            cb!(on_bridge_qr_close, |c| {
+                c.bridge.borrow_mut().qr_open = false;
+                c.render_bridge();
+            });
+        }
         cb!(on_open_data_folder, |c| {
             #[cfg(windows)]
             let _ = std::process::Command::new("explorer").arg(&c.svc.data_dir).spawn();
@@ -1115,6 +1132,8 @@ impl Ctl {
                 a.set_search_tab(st.search_tab);
             });
         }
+        #[cfg(not(target_os = "android"))]
+        self.render_bridge();
         self.render_playlists();
         self.render_home();
         self.render_explore();
@@ -3530,5 +3549,102 @@ impl Track {
     /// Copertina grande per il player.
     pub fn thumb_big(&self) -> String {
         yt::resize_google(&self.thumb, 544)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Ponte per l'iPhone (PWA): vedi bridge.rs
+// ---------------------------------------------------------------------------
+
+#[cfg(not(target_os = "android"))]
+struct BridgeUi {
+    key: Option<String>,
+    status: Option<crate::bridge::Status>,
+    qr_open: bool,
+    task: Option<tokio::task::AbortHandle>,
+}
+
+#[cfg(not(target_os = "android"))]
+impl Ctl {
+    /// Si collega al Worker solo se c'è una chiave (cioè dopo "Collega iPhone").
+    fn bridge_start(self: &Rc<Self>) {
+        let Some(key) = self.bridge.borrow().key.clone() else { return };
+        if let Some(h) = self.bridge.borrow_mut().task.take() {
+            h.abort();
+        }
+        let h = self.rt.spawn(crate::bridge::run(self.svc.clone(), key, |s| ui(move |c| c.bridge_status(s))));
+        self.bridge.borrow_mut().task = Some(h.abort_handle());
+    }
+
+    fn bridge_status(self: &Rc<Self>, s: crate::bridge::Status) {
+        let mut b = self.bridge.borrow_mut();
+        if b.task.is_none() {
+            return;
+        }
+        b.status = Some(s);
+        drop(b);
+        self.render_bridge();
+    }
+
+    fn render_bridge(&self) {
+        use crate::bridge::Status;
+        let b = self.bridge.borrow();
+        let text = match (&b.key, b.status) {
+            (None, _) => tr(
+                "Off. When YouTube blocks the iPhone app, its music can come from this PC (it must be on with Drewzer open).",
+                "Spento. Quando YouTube blocca l'app dell'iPhone, la musica può arrivare da questo PC (acceso, con Drewzer aperto).",
+            ),
+            (Some(_), Some(Status::Online)) => tr("On: the connected iPhone plays through this PC.", "Attivo: l'iPhone collegato suona tramite questo PC."),
+            (Some(_), Some(Status::Retrying)) => tr("Can't reach the server, retrying…", "Server non raggiungibile, riprovo…"),
+            (Some(_), _) => tr("Connecting…", "Mi collego…"),
+        };
+        let qr = if b.qr_open {
+            b.key.as_ref().and_then(|k| crate::bridge::qr_pixels(&format!("{}{k}", crate::bridge::QR_PREFIX), 6)).map(Image::from_rgba8)
+        } else {
+            None
+        };
+        let on = b.key.is_some();
+        drop(b);
+        self.with_app(|a| {
+            a.set_bridge_on(on);
+            a.set_bridge_status(ss(text));
+            a.set_bridge_qr_open(qr.is_some());
+            if let Some(q) = qr {
+                a.set_bridge_qr(q);
+            }
+        });
+    }
+
+    fn bridge_link(self: &Rc<Self>) {
+        if self.bridge.borrow().key.is_none() {
+            let k = match crate::bridge::new_key() {
+                Ok(k) => k,
+                Err(e) => {
+                    self.toast(format!("{e}"));
+                    return;
+                }
+            };
+            self.svc.db.set_setting("bridge_key", &k);
+            self.bridge.borrow_mut().key = Some(k);
+            self.bridge_start();
+        }
+        self.bridge.borrow_mut().qr_open = true;
+        self.render_bridge();
+    }
+
+    /// Ferma il ponte e cancella la chiave: il QR già inquadrato non serve più a niente.
+    fn bridge_unlink(self: &Rc<Self>) {
+        {
+            let mut b = self.bridge.borrow_mut();
+            if let Some(h) = b.task.take() {
+                h.abort();
+            }
+            b.key = None;
+            b.status = None;
+            b.qr_open = false;
+        }
+        self.svc.db.set_setting("bridge_key", "");
+        self.render_bridge();
+        self.toast(tr("iPhone disconnected", "iPhone scollegato"));
     }
 }

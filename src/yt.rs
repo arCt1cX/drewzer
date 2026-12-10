@@ -388,7 +388,7 @@ pub struct Inner {
 const VOS_VER: &str = "1.02";
 const VOS_MODEL: &str = "RealityDevice14,1";
 const VOS_OS: &str = "25.6.0.23O471";
-const VOS_UA: &str = "com.google.visionos.youtube/1.02(RealityDevice14,1; U; CPU visionOS 25_6_0 like Mac OS X; IT)";
+pub(crate) const VOS_UA: &str = "com.google.visionos.youtube/1.02(RealityDevice14,1; U; CPU visionOS 25_6_0 like Mac OS X; IT)";
 const NONCE_ALPHA: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 fn rand_str(n: usize) -> String {
