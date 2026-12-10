@@ -548,6 +548,8 @@ PAGES.settings = {
   title: () => "Impostazioni",
   render(page) {
     const s = lib.settings;
+    // stato del PC aggiornato a ogni apertura (una volta sola, poi ridisegna)
+    if (!page.bridgeAsked) { page.bridgeAsked = true; bridge.refresh().then(() => { if (page.el.isConnected) this.render(page); }); }
     page.el.innerHTML = `<div class="lt">Impostazioni</div>
       <div class="gl">Colore</div>
       <div class="group"><div class="swatches">${ACCENTS.map((a, i) => `<button class="swatch${i === s.accent ? " on" : ""}" data-act="accent" data-i="${i}" style="background:linear-gradient(135deg,${a[2]},${a[1]})" aria-label="${a[0]}"></button>`).join("")}</div></div>
@@ -556,17 +558,27 @@ PAGES.settings = {
         <button class="gi" data-act="end"><b>Quando la coda finisce</b><span>${{ restart: "Ricomincia", similar: "Brani simili", stop: "Fermati" }[s.endMode]} ›</span></button>
         <button class="gi" data-act="proxy"><div><b>Audio tramite Cloudflare</b><div style="color:var(--m);font-size:13px;margin-top:2px">Usalo solo se i brani non partono</div></div><div class="sw${s.proxy ? " on" : ""}"></div></button>
       </div>
+      <div class="gl">PC di casa</div>
+      <div class="group">${bridge.linked
+        ? `<div class="gi"><b>Drewzer per PC</b><span>${bridge.online ? "● Acceso" : "Spento o chiuso"}</span></div>
+           <button class="gi" data-act="relink"><b>Collega di nuovo</b><span>›</span></button>
+           <button class="gi red" data-act="unlink"><b>Scollega dal PC</b></button>`
+        : `<button class="gi" data-act="link"><div><b>Collega al PC</b><div style="color:var(--m);font-size:13px;margin-top:2px">Quando YouTube blocca il server, la musica arriva dal tuo PC (acceso, con Drewzer aperto)</div></div><span>›</span></button>`}
+      </div>
       <div class="gl">Dati</div>
       <div class="group">
         <button class="gi" data-act="downloads"><b>Brani scaricati</b><span>${Object.keys(dl.index).length} · ${fmtSize(dl.totalSize())} ›</span></button>
         <button class="gi" data-act="clearRecent"><b>Svuota «Ascoltati di recente»</b></button>
         <button class="gi red" data-act="reset"><b>Cancella tutta la libreria</b></button>
       </div>
-      <div class="about">Drewzer per iPhone · 0.4.1<br>Libreria salvata solo su questo telefono.<br>Per installarla: Condividi → «Aggiungi alla schermata Home».</div>`;
+      <div class="about">Drewzer per iPhone · 0.5.0<br>Libreria salvata solo su questo telefono.<br>Per installarla: Condividi → «Aggiungi alla schermata Home».</div>`;
     page.actions = {
       accent: (el) => { s.accent = +el.dataset.i; save("settings"); applyAccent(); this.render(page); },
       end: () => sheet([["restart", "Ricomincia"], ["similar", "Brani simili"], ["stop", "Fermati"]].map(([k, l]) => ({ label: (s.endMode === k ? "✓  " : "") + l, fn: () => { player.setEnd(k); this.render(page); } })), { title: "Quando la coda finisce" }),
       proxy: () => { s.proxy = !s.proxy; save("settings"); this.render(page); },
+      link: () => scanPcQr(() => this.render(page)),
+      relink: () => scanPcQr(() => this.render(page)),
+      unlink: () => sheet([{ label: "Scollega", red: true, icon: "trash", fn: () => bridge.unlink().then(() => this.render(page)) }], { title: "Scollegare l'iPhone dal PC? Per ricollegarlo serve di nuovo il QR." }),
       downloads: () => nav.push("downloads"),
       clearRecent: () => { lib.recent = []; lib.plays = {}; save("recent"); save("plays"); toast("Cronologia svuotata"); },
       reset: () => sheet([{ label: "Cancella tutto", red: true, icon: "trash", fn: () => { for (const k of ["likes", "playlists", "recent", "plays", "searches"]) { lib[k] = Array.isArray(lib[k]) ? [] : {}; save(k); } toast("Libreria cancellata"); } }], { title: "Cancellare preferiti, playlist e cronologia?" }),
@@ -804,10 +816,82 @@ async function resolve(id) {
     err.blocked = j.status === "LOGIN_REQUIRED";
     throw err;
   }
-  const exp = Number(new URL(j.url).searchParams.get("expire") || 0) || Date.now() / 1000 + 3 * 3600;
+  if (j.via === "pc") bridge.online = true;
+  const exp = Number(new URL(j.url, location.href).searchParams.get("expire") || 0) || Date.now() / 1000 + 3 * 3600;
   const e = { url: j.url, dur: j.duration || 0, exp };
   urlCache.set(id, e);
   return e;
+}
+
+// ------------------------------------------------------------------ ponte col PC di casa
+// Collegato col QR di Drewzer per PC: player e audio passano dal PC (YouTube non lo blocca).
+// La chiave sta in un cookie che il JavaScript non legge; qui una copia per ricollegarsi se iOS perde il cookie.
+const bridge = {
+  linked: false, online: false,
+  async refresh() {
+    try {
+      let s = await (await fetch("/api/bridge/status", { cache: "no-store" })).json();
+      const k = DB.get("bridge", "");
+      if (!s.linked && k) s = (await this.send(k)) || s;
+      this.linked = !!s.linked; this.online = !!s.online;
+    } catch {}
+    return this;
+  },
+  async send(key) {
+    const r = await fetch("/api/bridge/link", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key }) });
+    const j = await r.json().catch(() => ({}));
+    return j.ok ? { linked: true, online: !!j.online } : null;
+  },
+  async link(key) {
+    let s = null;
+    try { s = await this.send(key); } catch {}
+    if (!s) return toast("Collegamento non riuscito: riprova");
+    DB.set("bridge", key); this.linked = true; this.online = s.online; urlCache.clear();
+    toast(s.online ? "Collegato al PC" : "Collegato: apri Drewzer sul PC");
+  },
+  async unlink() {
+    try { await fetch("/api/bridge/unlink", { method: "POST" }); } catch {}
+    DB.set("bridge", ""); this.linked = this.online = false; urlCache.clear();
+    toast("Scollegato dal PC");
+  },
+};
+
+// Fotocamera dentro l'app (non quella di iOS: aprirebbe Safari, che non è questa app).
+async function scanPcQr(done) {
+  if (!navigator.mediaDevices?.getUserMedia) return toast("Fotocamera non disponibile");
+  if (!window.jsQR) {
+    await new Promise((ok) => { const s = document.createElement("script"); s.src = "/jsqr.js"; s.onload = s.onerror = ok; document.head.appendChild(s); });
+    if (!window.jsQR) return toast("Serve la rete per leggere il QR");
+  }
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false }); }
+  catch { return toast("Permesso della fotocamera negato"); }
+  const box = document.createElement("div");
+  box.id = "scan";
+  box.innerHTML = `<video playsinline muted autoplay></video><div class="frame"></div><div class="hint">Inquadra il QR in Drewzer per PC<br><small>Impostazioni → iPhone → Collega iPhone</small></div><button class="btn">Annulla</button>`;
+  document.body.appendChild(box);
+  const v = $("video", box);
+  v.srcObject = stream;
+  v.play().catch(() => {});
+  const c = document.createElement("canvas");
+  const g = c.getContext("2d", { willReadFrequently: true });
+  let over = false;
+  const stop = () => { over = true; stream.getTracks().forEach((t) => t.stop()); box.remove(); };
+  $("button", box).onclick = stop;
+  const tick = () => {
+    if (over) return;
+    if (v.readyState >= 2 && v.videoWidth) {
+      const k = Math.min(1, 720 / Math.max(v.videoWidth, v.videoHeight));
+      c.width = (v.videoWidth * k) | 0; c.height = (v.videoHeight * k) | 0;
+      g.drawImage(v, 0, 0, c.width, c.height);
+      const r = window.jsQR(g.getImageData(0, 0, c.width, c.height).data, c.width, c.height, { inversionAttempts: "dontInvert" });
+      const m = r && /^DREWZER-PC:([A-Za-z0-9_-]{43})$/.exec(r.data);
+      if (m) { stop(); bridge.link(m[1]).then(done); return; }
+      if (r && r.data) toast("Questo QR non è di Drewzer per PC");
+    }
+    setTimeout(tick, 120);
+  };
+  tick();
 }
 
 const player = {
@@ -1233,4 +1317,6 @@ buildDrawer();
 nav.root("home");
 player.ui();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+// se iOS ha perso il cookie del ponte, lo rimette (prima di suonare qualcosa)
+if (DB.get("bridge", "")) bridge.refresh();
 document.addEventListener("visibilitychange", () => { if (!document.hidden) player.ui(); });

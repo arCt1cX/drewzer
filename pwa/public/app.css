@@ -275,3 +275,11 @@ svg { display: block; }
 .prompt .row2 button.pri { background: var(--a); color: var(--on); }
 #toast { position: fixed; z-index: 70; left: 50%; top: calc(var(--st) + 10px); transform: translate(-50%, calc(-100% - var(--st) - 30px)); opacity: 0; padding: 11px 18px; border-radius: 999px; background: rgba(242, 238, 248, .96); color: var(--on); font-size: 15px; font-weight: 600; box-shadow: 0 10px 30px rgba(0, 0, 0, .35); transition: transform .35s var(--ease), opacity .2s; white-space: nowrap; max-width: 90vw; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
 #toast.on { transform: translate(-50%, 0); opacity: 1; }
+
+/* ---------------------------------------------------------------- lettore QR (collegamento al PC) */
+#scan { position: fixed; inset: 0; z-index: 90; background: #000; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+#scan video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+#scan .frame { position: relative; width: min(70vw, 300px); aspect-ratio: 1; border-radius: 24px; box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .55); border: 3px solid var(--a); }
+#scan .hint { position: relative; margin-top: 26px; text-align: center; color: #fff; font-weight: 600; font-size: 16px; line-height: 1.5; padding: 0 24px; }
+#scan .hint small { color: rgba(255, 255, 255, .7); font-weight: 500; font-size: 13px; }
+#scan .btn { position: absolute; left: 24px; right: 24px; bottom: calc(var(--sb) + 24px); flex: none; }

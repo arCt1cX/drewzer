@@ -2,6 +2,10 @@
 // I file dell'app (public/) li serve Cloudflare come asset statici; qui solo /api/*.
 // Il Worker parla con YouTube Music al posto del telefono (il browser sarebbe bloccato dal CORS).
 // L'audio il telefono lo scarica direttamente da googlevideo; /api/stream è la riserva.
+// Ponte col PC (facoltativo): se il telefono è collegato a un Drewzer per PC (QR nelle impostazioni
+// del PC), player e stream passano dal PC di casa, che YouTube non blocca. Vedi Bridge più sotto.
+
+import { DurableObject } from "cloudflare:workers";
 
 const VOS = {
   ua: "com.google.visionos.youtube/1.02(RealityDevice14,1; U; CPU visionOS 25_6_0 like Mac OS X; IT)",
@@ -440,6 +444,154 @@ async function img(u) {
   return new Response(r.body, { status: r.status, headers: h });
 }
 
+// ------------------------------------------------------------------ ponte col PC
+//
+// Il PC apre lui una WebSocket verso /api/bridge/pc (nessuna porta aperta a casa) e la tiene aperta.
+// Il telefono, collegato col QR, ha la stessa chiave in un cookie: le sue richieste di player/stream
+// arrivano al Durable Object di quella chiave, che le gira al PC. Il PC sa fare solo due cose:
+// "info" (durata di un brano) e "stream" (byte audio di un brano, a pezzi). Niente altro.
+// La chiave (32 byte casuali) non viene salvata qui: il Durable Object si chiama come il suo hash.
+
+const KEY_RE = /^[A-Za-z0-9_-]{43}$/;
+const VID_RE = /^[A-Za-z0-9_-]{11}$/;
+
+function bridgeKey(req) {
+  const m = (req.headers.get("cookie") || "").match(/(?:^|;\s*)dzb=([A-Za-z0-9_-]{43})(?:;|$)/);
+  return m ? m[1] : "";
+}
+async function bridgeStub(env, key) {
+  if (!env.BRIDGE || !KEY_RE.test(key || "")) return null;
+  const h = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("drewzer-bridge:" + key)));
+  return env.BRIDGE.get(env.BRIDGE.idFromName([...h].map((b) => b.toString(16).padStart(2, "0")).join("")));
+}
+const bridgeCookie = (v, age) => `dzb=${v}; Path=/api; Max-Age=${age}; HttpOnly; Secure; SameSite=Strict`;
+const noStoreJson = (o, extra = {}) => new Response(JSON.stringify(o), { headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...extra } });
+
+export class Bridge extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.pending = new Map();
+    this.seq = 1;
+    this.hits = [];
+    // il PC manda "ping" ogni 30 s: risponde Cloudflare senza svegliare l'oggetto
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+  }
+  pc() { return this.ctx.getWebSockets("pc")[0] || null; }
+
+  async fetch(req) {
+    const u = new URL(req.url);
+    if (u.pathname === "/pc") {
+      if (req.headers.get("upgrade") !== "websocket") return new Response("websocket", { status: 426 });
+      for (const old of this.ctx.getWebSockets("pc")) try { old.close(4000, "sostituito"); } catch {}
+      const [client, server] = Object.values(new WebSocketPair());
+      this.ctx.acceptWebSocket(server, ["pc"]);
+      return new Response(null, { status: 101, webSocket: client });
+    }
+    const ws = this.pc();
+    if (u.pathname === "/status") return Response.json({ online: !!ws });
+    if (!ws) return new Response("PC offline", { status: 503 });
+    const now = Date.now();
+    this.hits = this.hits.filter((t) => now - t < 60e3);
+    if (this.hits.length >= 240 || this.pending.size >= 8) return new Response("troppe richieste", { status: 429 });
+    this.hits.push(now);
+    const v = u.searchParams.get("v") || "";
+    if (!VID_RE.test(v)) return new Response("id non valido", { status: 400 });
+    const id = this.seq++;
+    try {
+      if (u.pathname === "/info") return Response.json(await this.ask(ws, id, { op: "info", v }));
+      if (u.pathname === "/stream") {
+        const range = req.headers.get("range") || "";
+        if (range && !/^bytes=\d+-\d*$/.test(range)) return new Response("range", { status: 416 });
+        const m = await this.ask(ws, id, { op: "stream", v, range }, true);
+        if (m.status === 416) { this.finish(id); return new Response("range", { status: 416, headers: { "content-range": `bytes */${m.size}` } }); }
+        const len = m.end - m.start + 1;
+        const { readable, writable } = new FixedLengthStream(len);
+        const p = this.pending.get(id);
+        if (!p) return new Response("annullato", { status: 502 });
+        p.writer = writable.getWriter();
+        for (const b of p.buf) this.write(id, p, b);
+        p.buf = [];
+        if (p.ended) this.end(id, p);
+        const h = new Headers({ "content-type": "audio/mp4", "accept-ranges": "bytes", "content-length": String(len), "cache-control": "no-store", "x-drewzer-via": "pc" });
+        if (m.status === 206) h.set("content-range", `bytes ${m.start}-${m.end}/${m.size}`);
+        return new Response(readable, { status: m.status, headers: h });
+      }
+      return new Response("?", { status: 404 });
+    } catch (e) {
+      return new Response(String(e.message || e), { status: 502 });
+    }
+  }
+
+  // Manda una richiesta al PC; risolve con la prima risposta (info / intestazione dello stream).
+  ask(ws, id, msg, stream = false) {
+    return new Promise((resolve, reject) => {
+      const p = { ws, resolve, reject, stream, writer: null, buf: [], ended: false, timer: 0 };
+      p.timer = setTimeout(() => this.drop(id, "il PC non risponde"), 20e3);
+      this.pending.set(id, p);
+      try { ws.send(JSON.stringify({ id, ...msg })); } catch { this.drop(id, "PC non raggiungibile"); }
+    });
+  }
+  finish(id) { const p = this.pending.get(id); if (p) { clearTimeout(p.timer); this.pending.delete(id); } }
+  // errore o telefono che ha smesso di ascoltare: chiude e dice al PC di fermarsi
+  drop(id, why) {
+    const p = this.pending.get(id);
+    if (!p) return;
+    this.finish(id);
+    p.reject(new Error(why));
+    if (p.writer) p.writer.abort(why).catch(() => {});
+    try { p.ws.send(JSON.stringify({ id, op: "cancel" })); } catch {}
+  }
+  write(id, p, bytes) {
+    clearTimeout(p.timer);
+    p.timer = setTimeout(() => this.drop(id, "il PC si è fermato"), 60e3);
+    p.writer.write(bytes).catch(() => this.drop(id, "annullato"));
+  }
+  end(id, p) { this.finish(id); p.writer.close().catch(() => {}); }
+
+  webSocketMessage(ws, data) {
+    if (typeof data === "string") {
+      let m;
+      try { m = JSON.parse(data); } catch { return; }
+      const p = this.pending.get(m.id);
+      if (!p || p.ws !== ws) return;
+      if (m.type === "error") return this.drop(m.id, String(m.msg || "errore sul PC").slice(0, 200));
+      if (m.type === "info") { this.finish(m.id); return p.resolve(m); }
+      if (m.type === "head") {
+        clearTimeout(p.timer);
+        p.timer = setTimeout(() => this.drop(m.id, "il PC si è fermato"), 60e3);
+        return p.resolve(m);
+      }
+      if (m.type === "end") { if (p.writer) this.end(m.id, p); else p.ended = true; }
+      return;
+    }
+    // dati audio: 4 byte con l'id della richiesta (big endian) + i byte
+    if (!(data instanceof ArrayBuffer) || data.byteLength < 5) return;
+    const id = new DataView(data).getUint32(0);
+    const p = this.pending.get(id);
+    if (!p || p.ws !== ws || !p.stream) return;
+    const bytes = new Uint8Array(data, 4);
+    if (p.writer) this.write(id, p, bytes);
+    else p.buf.push(bytes);
+  }
+  webSocketClose(ws) {
+    for (const [id, p] of [...this.pending]) if (p.ws === ws) this.drop(id, "PC scollegato");
+    try { ws.close(); } catch {}
+  }
+  webSocketError(ws) { this.webSocketClose(ws); }
+}
+
+// Prova a passare dal PC; null = non collegato / PC spento / errore → si usa Cloudflare come prima.
+async function viaPc(req, env, path, v) {
+  const pc = await bridgeStub(env, bridgeKey(req));
+  if (!pc || !VID_RE.test(v)) return null;
+  try {
+    const init = path === "stream" ? { headers: { range: req.headers.get("range") || "" } } : {};
+    const r = await pc.fetch(`https://bridge/${path}?v=${v}`, init);
+    if (r.ok || r.status === 416) return r;
+  } catch {}
+  return null;
+}
+
 // ------------------------------------------------------------------ router
 
 export default {
@@ -450,6 +602,45 @@ export default {
     if (!u.pathname.startsWith("/api/")) return env.ASSETS.fetch(req);
     try {
       switch (u.pathname) {
+        // il PC si collega (WebSocket) con la chiave nell'intestazione Authorization
+        case "/api/bridge/pc": {
+          const a = req.headers.get("authorization") || "";
+          const pc = await bridgeStub(env, a.startsWith("Bearer ") ? a.slice(7) : "");
+          if (!pc) return new Response("chiave non valida", { status: 401 });
+          return pc.fetch(new Request("https://bridge/pc", req));
+        }
+        // il telefono ha letto il QR: la chiave va in un cookie che JavaScript non può leggere
+        case "/api/bridge/link": {
+          if (req.method !== "POST" || req.headers.get("origin") !== u.origin) return new Response("no", { status: 403 });
+          const key = String((await req.json().catch(() => ({}))).key || "");
+          const pc = await bridgeStub(env, key);
+          if (!pc) return noStoreJson({ error: "Codice non valido" });
+          const { online } = await (await pc.fetch("https://bridge/status")).json();
+          return noStoreJson({ ok: true, online }, { "set-cookie": bridgeCookie(key, 400 * 86400) });
+        }
+        case "/api/bridge/unlink": {
+          if (req.method !== "POST" || req.headers.get("origin") !== u.origin) return new Response("no", { status: 403 });
+          return noStoreJson({ ok: true }, { "set-cookie": bridgeCookie("", 0) });
+        }
+        case "/api/bridge/status": {
+          const pc = await bridgeStub(env, bridgeKey(req));
+          if (!pc) return noStoreJson({ linked: false, online: false });
+          const { online } = await (await pc.fetch("https://bridge/status")).json();
+          return noStoreJson({ linked: true, online });
+        }
+        case "/api/player": {
+          const r = await viaPc(req, env, "info", q("v"));
+          if (r) {
+            const m = await r.json();
+            return json({ status: "OK", reason: "", url: "/api/stream?v=" + q("v"), duration: m.duration || 0, via: "pc" });
+          }
+          return json(await playerCached(q("v")));
+        }
+        case "/api/stream": {
+          const r = await viaPc(req, env, "stream", q("v"));
+          if (r) return r;
+          return await stream(req, q("v"));
+        }
         case "/api/search": return json(await search(q("q"), q("kind") || "songs"), 200, 600);
         case "/api/album": return json(await album(q("id")), 200, 3600);
         case "/api/artist": return json(await artist(q("id")), 200, 3600);
@@ -457,8 +648,6 @@ export default {
         case "/api/home": return json(await home(), 200, 1800);
         case "/api/category": return json(await category(q("params")), 200, 3600);
         case "/api/radio": return json(await radio(q("v")), 200, 600);
-        case "/api/player": return json(await playerCached(q("v")));
-        case "/api/stream": return await stream(req, q("v"));
         case "/api/img": return await img(q("u"));
         case "/api/lyrics": return json(await lyrics(q("artist"), q("title"), +q("dur") || 0), 200, 86400);
         default: return json({ error: "not found" }, 404);
