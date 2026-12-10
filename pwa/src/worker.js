@@ -607,7 +607,7 @@ export default {
           const a = req.headers.get("authorization") || "";
           const pc = await bridgeStub(env, a.startsWith("Bearer ") ? a.slice(7) : "");
           if (!pc) return new Response("chiave non valida", { status: 401 });
-          return pc.fetch(new Request("https://bridge/pc", req));
+          return await pc.fetch(new Request("https://bridge/pc", req));
         }
         // il telefono ha letto il QR: la chiave va in un cookie che JavaScript non può leggere
         case "/api/bridge/link": {
