@@ -2007,46 +2007,70 @@ export component PhoneWindow inherits Window {
     changed blur => { fs.focus(); }
     changed cur-tab => { fs.focus(); }
 
+    /// "Indietro": tasto del telefono o swipe dal bordo sinistro. false = niente da fare qui.
+    function go-back() -> bool {
+        if App.dialog-open {
+            App.dialog-open = false;
+            return true;
+        }
+        if M.renaming {
+            M.renaming = false;
+            return true;
+        }
+        if M.picker {
+            M.picker = false;
+            return true;
+        }
+        if M.sheet {
+            M.sheet = false;
+            return true;
+        }
+        if M.np-sheet {
+            M.np-sheet = false;
+            return true;
+        }
+        if App.player-open {
+            App.player-open = false;
+            return true;
+        }
+        if App.page == 4 && App.can-back {
+            App.back();
+            return true;
+        }
+        if App.page != 0 {
+            M.tab = 0;
+            App.nav(0);
+            return true;
+        }
+        if App.has-track {
+            root.to-background();
+            return true;
+        }
+        return false;
+    }
+    // lo swipe torna indietro solo dentro l'app: dalla home non la manda in secondo piano
+    property <bool> swipe-ok: App.dialog-open || M.renaming || M.picker || M.sheet || M.np-sheet || App.player-open || App.page != 0;
+    // nel player la waveform (seek) parte a 20px: lì il bordo è più stretto
+    property <length> swipe-edge: App.player-open && !M.np-sheet ? 18px : 36px;
+    property <length> swipe-min: 72px;
+    property <length> swipe-dx: sg.swiping ? max(0px, sg.current-position.x - sg.pressed-position.x) : 0px;
+
+    // swipe da sinistra a destra partendo dal bordo = indietro (come le altre app)
+    sg := SwipeGestureHandler {
+        width: root.width;
+        height: root.height;
+        enabled: root.swipe-ok;
+        handle-swipe-right: self.pressed-position.x < root.swipe-edge;
+        swiped => {
+            if self.current-position.x - self.pressed-position.x >= root.swipe-min {
+                root.go-back();
+            }
+        }
+
     fs := FocusScope {
         key-pressed(e) => {
-            if e.text == Key.Back || e.text == Key.Escape {
-                if App.dialog-open {
-                    App.dialog-open = false;
-                    return accept;
-                }
-                if M.renaming {
-                    M.renaming = false;
-                    return accept;
-                }
-                if M.picker {
-                    M.picker = false;
-                    return accept;
-                }
-                if M.sheet {
-                    M.sheet = false;
-                    return accept;
-                }
-                if M.np-sheet {
-                    M.np-sheet = false;
-                    return accept;
-                }
-                if App.player-open {
-                    App.player-open = false;
-                    return accept;
-                }
-                if App.page == 4 && App.can-back {
-                    App.back();
-                    return accept;
-                }
-                if App.page != 0 {
-                    M.tab = 0;
-                    App.nav(0);
-                    return accept;
-                }
-                if App.has-track {
-                    root.to-background();
-                    return accept;
-                }
+            if (e.text == Key.Back || e.text == Key.Escape) && root.go-back() {
+                return accept;
             }
             if e.text == " " {
                 App.play-pause();
@@ -2303,6 +2327,8 @@ export component PhoneWindow inherits Window {
         }
     }
 
+    }
+
     // avvisi
     toast := Rectangle {
         property <int> serial: App.toast-serial;
@@ -2339,6 +2365,26 @@ export component PhoneWindow inherits Window {
             horizontal-alignment: center;
             vertical-alignment: center;
             overflow: elide;
+        }
+    }
+
+    // freccia che segue il dito durante lo swipe "indietro"
+    if sg.swiping: Rectangle {
+        width: 44px;
+        height: 44px;
+        border-radius: 22px;
+        x: -44px + min(root.swipe-dx, 110px) * 0.75;
+        y: clamp(sg.current-position.y - 22px, root.top, root.height - root.bot - 44px);
+        background: root.swipe-dx >= root.swipe-min ? Theme.accent : Theme.surface3;
+        drop-shadow-blur: 12px;
+        drop-shadow-color: #00000080;
+        Image {
+            source: @image-url("icons/back.svg");
+            width: 22px;
+            height: 22px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            colorize: root.swipe-dx >= root.swipe-min ? Theme.on-accent : Theme.text;
         }
     }
 
