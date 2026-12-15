@@ -2050,9 +2050,11 @@ export component PhoneWindow inherits Window {
     }
     // lo swipe torna indietro solo dentro l'app: dalla home non la manda in secondo piano
     property <bool> swipe-ok: App.dialog-open || M.renaming || M.picker || M.sheet || M.np-sheet || App.player-open || App.page != 0;
-    // nel player la waveform (seek) parte a 20px: lì il bordo è più stretto
-    property <length> swipe-edge: App.player-open && !M.np-sheet ? 18px : 36px;
-    property <length> swipe-min: 72px;
+    // lo swipe parte dal terzo sinistro dello schermo (non solo dal bordo: con la navigazione a
+    // gesti i primi millimetri li prende Android); nel player la waveform (seek) parte a 20px,
+    // lì solo dal bordo
+    property <length> swipe-edge: App.player-open && !M.np-sheet ? 20px : root.width * 0.3;
+    property <length> swipe-min: 64px;
     property <length> swipe-dx: sg.swiping ? max(0px, sg.current-position.x - sg.pressed-position.x) : 0px;
 
     // swipe da sinistra a destra partendo dal bordo = indietro (come le altre app)

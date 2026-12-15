@@ -5,11 +5,16 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
 import android.media.MediaMetadata;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
@@ -54,6 +59,82 @@ public class PlaybackService extends Service {
     private static Bitmap sArt;
     private static String sArtFor = "";
 
+    // focus audio: chiamate, sveglie, altre app musicali mettono in pausa Drewzer
+    private static AudioManager audio;
+    private static AudioFocusRequest focusReq;
+    private static boolean hasFocus;
+    /** In pausa per una chiamata / un avviso: riprende quando il focus torna. */
+    private static boolean resumeOnGain;
+    private static final AudioManager.OnAudioFocusChangeListener focusListener = new AudioManager.OnAudioFocusChangeListener() {
+        public void onAudioFocusChange(int change) {
+            switch (change) {
+                case AudioManager.AUDIOFOCUS_GAIN:
+                    hasFocus = true;
+                    if (resumeOnGain) {
+                        resumeOnGain = false;
+                        send(CMD_PLAY, 0);
+                    }
+                    break;
+                case AudioManager.AUDIOFOCUS_LOSS:
+                    // un'altra app musicale: pausa e basta
+                    hasFocus = false;
+                    resumeOnGain = false;
+                    if (sPlaying) send(CMD_PAUSE, 0);
+                    break;
+                case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT:
+                    // chiamata (anche WhatsApp), sveglia, assistente: pausa, poi riprende
+                    hasFocus = false;
+                    if (sPlaying) {
+                        resumeOnGain = true;
+                        send(CMD_PAUSE, 0);
+                    }
+                    break;
+                case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK:
+                    // navigatore, notifiche: il volume lo abbassa il sistema da solo
+                    break;
+            }
+        }
+    };
+
+    private static void requestFocus(Context ctx) {
+        if (hasFocus) return;
+        if (audio == null) audio = (AudioManager) ctx.getApplicationContext().getSystemService(Context.AUDIO_SERVICE);
+        int r;
+        if (Build.VERSION.SDK_INT >= 26) {
+            if (focusReq == null) {
+                focusReq = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                        .setAudioAttributes(new AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                                .build())
+                        .setOnAudioFocusChangeListener(focusListener, main)
+                        .build();
+            }
+            r = audio.requestAudioFocus(focusReq);
+        } else {
+            r = audio.requestAudioFocus(focusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
+        }
+        hasFocus = r == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+    }
+
+    private static void abandonFocus() {
+        resumeOnGain = false;
+        if (!hasFocus || audio == null) return;
+        if (Build.VERSION.SDK_INT >= 26 && focusReq != null) audio.abandonAudioFocusRequest(focusReq);
+        else audio.abandonAudioFocus(focusListener);
+        hasFocus = false;
+    }
+
+    // cuffie staccate / Bluetooth scollegato: pausa invece di suonare dall'altoparlante
+    private final BroadcastReceiver noisy = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+            if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(i.getAction()) && sPlaying) {
+                resumeOnGain = false;
+                send(CMD_PAUSE, 0);
+            }
+        }
+    };
+
     private MediaSession session;
     private PowerManager.WakeLock wake;
     private boolean foreground;
@@ -63,6 +144,11 @@ public class PlaybackService extends Service {
                               final String cover, final boolean playing, final long posMs, final long durMs) {
         main.post(new Runnable() {
             public void run() {
+                // l'utente ha ripreso a mano: niente ripresa automatica a fine chiamata
+                if (playing && !sPlaying) {
+                    resumeOnGain = false;
+                    requestFocus(ctx);
+                }
                 sTitle = title; sArtist = artist; sAlbum = album; sPlaying = playing; sPos = posMs; sDur = durMs;
                 sPosAt = SystemClock.elapsedRealtime();
                 if (!cover.equals(sCover)) {
@@ -83,6 +169,7 @@ public class PlaybackService extends Service {
     public static void stop() {
         main.post(new Runnable() {
             public void run() {
+                abandonFocus();
                 if (instance != null) instance.stopSelf();
             }
         });
@@ -148,6 +235,7 @@ public class PlaybackService extends Service {
         PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
         wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "drewzer:playback");
         wake.setReferenceCounted(false);
+        registerReceiver(noisy, new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
     }
 
     // tasti media (auto via Bluetooth/USB, cuffie)
@@ -289,6 +377,8 @@ public class PlaybackService extends Service {
     @Override
     public void onDestroy() {
         instance = null;
+        try { unregisterReceiver(noisy); } catch (Exception e) { }
+        abandonFocus();
         if (wake != null && wake.isHeld()) wake.release();
         if (session != null) {
             session.setActive(false);
