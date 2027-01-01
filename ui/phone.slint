@@ -24,6 +24,8 @@ global M {
     // player: 0 brano, 1 testo, 2 coda
     in-out property <int> ptab;
     in-out property <bool> renaming;
+    // foglio azioni della playlist aperta
+    in-out property <bool> pl-sheet;
 }
 
 // ---------------------------------------------------------------- mattoncini
@@ -98,12 +100,13 @@ component MPill inherits Rectangle {
     in property <image> icon;
     in property <bool> has-icon;
     in property <bool> primary;
+    in property <bool> danger;
     in property <length> h: 46px;
     callback clicked();
     height: h;
     min-width: hl.preferred-width;
     border-radius: self.height / 2;
-    background: primary ? (ta.pressed ? Theme.accent.darker(0.15) : Theme.accent) : (ta.pressed ? Theme.surface3 : Theme.surface2);
+    background: danger ? (ta.pressed ? Theme.danger.darker(0.15) : Theme.danger) : primary ? (ta.pressed ? Theme.accent.darker(0.15) : Theme.accent) : (ta.pressed ? Theme.surface3 : Theme.surface2);
     hl := HorizontalLayout {
         padding-left: 18px;
         padding-right: 18px;
@@ -114,13 +117,13 @@ component MPill inherits Rectangle {
             width: 19px;
             height: 19px;
             y: (parent.height - self.height) / 2;
-            colorize: root.primary ? Theme.on-accent : Theme.text;
+            colorize: root.primary || root.danger ? Theme.on-accent : Theme.text;
         }
         Text {
             text: root.text;
             font-size: 15px;
             font-weight: 700;
-            color: root.primary ? Theme.on-accent : Theme.text;
+            color: root.primary || root.danger ? Theme.on-accent : Theme.text;
             vertical-alignment: center;
         }
     }
@@ -1000,28 +1003,28 @@ component DetailPage inherits Rectangle {
                 clicked => { App.play-detail(true); }
             }
         }
-        if App.d-tracks.length > 0 || App.d-editable: HorizontalLayout {
+        if App.d-count > 0 || App.d-editable: HorizontalLayout {
             alignment: center;
             spacing: 14px;
-            if App.d-tracks.length > 0 && App.d-kind != "downloads": Btn {
+            if App.d-count > 1 && (App.d-kind == "local" || App.d-kind == "liked" || App.d-kind == "downloads" || App.d-kind == "playlist"): Btn {
+                icon: @image-url("icons/search.svg");
+                tint: Theme.muted;
+                clicked => { App.d-searching = true; }
+            }
+            if App.d-count > 0 && App.d-kind != "downloads": Btn {
                 icon: @image-url("icons/download.svg");
                 tint: Theme.muted;
                 clicked => { App.download-detail(); }
             }
-            if App.d-tracks.length > 0 && (App.d-kind == "album" || App.d-kind == "playlist"): Btn {
+            if App.d-count > 0 && (App.d-kind == "album" || App.d-kind == "playlist"): Btn {
                 icon: @image-url("icons/library-add.svg");
                 tint: Theme.muted;
                 clicked => { App.save-detail-as-playlist(); }
             }
             if App.d-editable: Btn {
-                icon: @image-url("icons/edit.svg");
+                icon: @image-url("icons/more.svg");
                 tint: Theme.muted;
-                clicked => { M.renaming = true; }
-            }
-            if App.d-editable: Btn {
-                icon: @image-url("icons/trash.svg");
-                tint: Theme.muted;
-                clicked => { App.delete-playlist(); }
+                clicked => { M.pl-sheet = true; }
             }
         }
         if App.d-loading: Loading { }
@@ -1059,6 +1062,84 @@ component DetailPage inherits Rectangle {
             clicked => { App.back(); }
         }
     }
+}
+
+/// Ricerca dentro la playlist aperta: campo in alto (la tastiera copre metà schermo), risultati sotto.
+component DetailSearch inherits Rectangle {
+    VerticalLayout {
+        padding-top: 10px;
+        spacing: 8px;
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 16px;
+            spacing: 4px;
+            Btn {
+                y: 1px;
+                icon: @image-url("icons/back.svg");
+                clicked => { root.close(); }
+            }
+            Rectangle {
+                height: 46px;
+                border-radius: 12px;
+                background: Theme.surface2;
+                border-width: input.has-focus ? 1.5px : 0px;
+                border-color: Theme.accent;
+                TouchArea {
+                    clicked => { input.focus(); }
+                }
+                input := TextInput {
+                    x: 14px;
+                    width: parent.width - 14px - (App.d-filter != "" ? 46px : 14px);
+                    height: parent.height;
+                    text <=> App.d-filter;
+                    font-size: 16px;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    single-line: true;
+                    selection-background-color: Theme.accent.with-alpha(0.45);
+                    init => { self.focus(); }
+                    edited => { App.filter-detail(self.text); }
+                    accepted => { M.blur += 1; }
+                }
+                if App.d-filter == "": Text {
+                    x: 14px;
+                    width: parent.width - 28px;
+                    height: parent.height;
+                    text: @tr("Search in {}", App.d-title);
+                    font-size: 16px;
+                    color: Theme.faint;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if App.d-filter != "": Btn {
+                    x: parent.width - self.width - 1px;
+                    y: (parent.height - self.height) / 2;
+                    icon: @image-url("icons/close.svg");
+                    icon-size: 17px;
+                    tint: Theme.muted;
+                    clicked => {
+                        App.d-filter = "";
+                        App.filter-detail("");
+                        input.focus();
+                    }
+                }
+            }
+        }
+        Scroll {
+            vertical-stretch: 1;
+            if App.d-tracks.length == 0: Empty {
+                icon: @image-url("icons/search.svg");
+                title: @tr("No results");
+                text: @tr("No song in this playlist matches.");
+            }
+            MTrackList {
+                tracks: App.d-tracks;
+                list: App.d-filter == "" ? "detail" : "dfilter";
+                editable: App.d-editable;
+            }
+        }
+    }
+    callback close();
 }
 
 component Card inherits Rectangle {
@@ -1219,6 +1300,34 @@ component SettingsPage inherits Scroll {
                     items: [@tr("Automatic"), "English", "Italiano"];
                     current: App.lang-index;
                     picked(i) => { App.set-lang(i); }
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        Card {
+            VerticalLayout {
+                padding: 18px;
+                spacing: 12px;
+                CardTitle { text: @tr("Playlist backup"); }
+                Hint { text: @tr("Saves playlists, favorites and history to a file: keep it safe or move it to another phone. Restoring adds to what you have, it never deletes."); }
+                HorizontalLayout {
+                    spacing: 10px;
+                    MPill {
+                        horizontal-stretch: 1;
+                        h: 42px;
+                        text: @tr("Save");
+                        primary: true;
+                        clicked => { App.backup-save(); }
+                    }
+                    MPill {
+                        horizontal-stretch: 1;
+                        h: 42px;
+                        text: @tr("Restore");
+                        clicked => { App.backup-restore(); }
+                    }
                 }
             }
         }
@@ -2007,14 +2116,31 @@ export component PhoneWindow inherits Window {
     changed blur => { fs.focus(); }
     changed cur-tab => { fs.focus(); }
 
+    function end-search() {
+        App.d-searching = false;
+        if App.d-filter != "" {
+            App.d-filter = "";
+            App.filter-detail("");
+        }
+        fs.focus();
+    }
+
     /// "Indietro": tasto del telefono o swipe dal bordo sinistro. false = niente da fare qui.
     function go-back() -> bool {
         if App.dialog-open {
             App.dialog-open = false;
             return true;
         }
+        if App.confirm-delete {
+            App.confirm-delete = false;
+            return true;
+        }
         if M.renaming {
             M.renaming = false;
+            return true;
+        }
+        if M.pl-sheet {
+            M.pl-sheet = false;
             return true;
         }
         if M.picker {
@@ -2033,6 +2159,10 @@ export component PhoneWindow inherits Window {
             App.player-open = false;
             return true;
         }
+        if App.page == 4 && App.d-searching {
+            root.end-search();
+            return true;
+        }
         if App.page == 4 && App.can-back {
             App.back();
             return true;
@@ -2049,7 +2179,7 @@ export component PhoneWindow inherits Window {
         return false;
     }
     // lo swipe torna indietro solo dentro l'app: dalla home non la manda in secondo piano
-    property <bool> swipe-ok: App.dialog-open || M.renaming || M.picker || M.sheet || M.np-sheet || App.player-open || App.page != 0;
+    property <bool> swipe-ok: App.dialog-open || App.confirm-delete || M.renaming || M.pl-sheet || M.picker || M.sheet || M.np-sheet || App.player-open || App.page != 0;
     // lo swipe parte dal terzo sinistro dello schermo (non solo dal bordo: con la navigazione a
     // gesti i primi millimetri li prende Android); nel player la waveform (seek) parte a 20px,
     // lì solo dal bordo
@@ -2092,7 +2222,10 @@ export component PhoneWindow inherits Window {
             }
             if App.page == 2: ExplorePage { }
             if App.page == 3: LibraryPage { }
-            if App.page == 4: DetailPage { }
+            if App.page == 4 && !App.d-searching: DetailPage { }
+            if App.page == 4 && App.d-searching: DetailSearch {
+                close => { root.end-search(); }
+            }
             if App.page == 5: SettingsPage { }
         }
         // fascia dietro la barra di stato
@@ -2261,6 +2394,45 @@ export component PhoneWindow inherits Window {
         }
     }
 
+    // azioni della playlist aperta
+    SheetHost {
+        open: M.pl-sheet;
+        bot: root.bot;
+        dismiss => { M.pl-sheet = false; }
+        SheetHead {
+            cover: App.d-mosaic[0];
+            has-cover: App.d-mosaic.length > 0;
+            title: App.d-title;
+            subtitle: App.d-subtitle;
+        }
+        Sep { }
+        MenuRow {
+            text: @tr("Rename");
+            icon: @image-url("icons/edit.svg");
+            clicked => {
+                M.pl-sheet = false;
+                M.renaming = true;
+            }
+        }
+        MenuRow {
+            text: @tr("Duplicate playlist");
+            icon: @image-url("icons/copy.svg");
+            clicked => {
+                M.pl-sheet = false;
+                App.duplicate-playlist();
+            }
+        }
+        MenuRow {
+            text: @tr("Delete playlist");
+            icon: @image-url("icons/trash.svg");
+            danger: true;
+            clicked => {
+                M.pl-sheet = false;
+                App.confirm-delete = true;
+            }
+        }
+    }
+
     // scelta della playlist
     SheetHost {
         open: M.picker;
@@ -2310,6 +2482,77 @@ export component PhoneWindow inherits Window {
         cancel => {
             App.dialog-open = false;
             fs.focus();
+        }
+    }
+
+    // conferma prima di eliminare una playlist
+    if App.confirm-delete: Rectangle {
+        background: #000000a8;
+        TouchArea {
+            clicked => { App.confirm-delete = false; }
+        }
+        Rectangle {
+            x: 20px;
+            width: root.width - 40px;
+            height: cd.preferred-height;
+            y: (root.height - self.height) / 2;
+            border-radius: 20px;
+            background: Theme.surface2;
+            TouchArea { }
+            cd := VerticalLayout {
+                padding: 22px;
+                spacing: 12px;
+                HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 56px;
+                        height: 56px;
+                        border-radius: 28px;
+                        background: Theme.danger.with-alpha(0.16);
+                        Image {
+                            source: @image-url("icons/trash.svg");
+                            width: 26px;
+                            height: 26px;
+                            x: 15px;
+                            y: 15px;
+                            colorize: Theme.danger;
+                        }
+                    }
+                }
+                Text {
+                    text: @tr("Delete this playlist?");
+                    font-size: 19px;
+                    font-weight: 800;
+                    color: Theme.text;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: @tr("\"{}\" and its {} songs will be removed from your library. You can't undo this.", App.d-title, App.d-count);
+                    font-size: 14.5px;
+                    color: Theme.muted;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                Rectangle { height: 2px; }
+                HorizontalLayout {
+                    spacing: 10px;
+                    MPill {
+                        horizontal-stretch: 1;
+                        text: @tr("Cancel");
+                        clicked => { App.confirm-delete = false; }
+                    }
+                    MPill {
+                        horizontal-stretch: 1;
+                        text: @tr("Delete");
+                        danger: true;
+                        clicked => {
+                            App.confirm-delete = false;
+                            App.delete-playlist();
+                        }
+                    }
+                }
+            }
         }
     }
 

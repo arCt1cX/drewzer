@@ -39,6 +39,13 @@
             </intent-filter>
         </activity>
 
+        <!-- selettore di file per il backup delle playlist -->
+        <activity
+            android:name="com.drewzer.app.BackupActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <service
             android:name="com.drewzer.app.PlaybackService"
             android:exported="false"

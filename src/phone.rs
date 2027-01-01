@@ -55,7 +55,7 @@ extern "system" fn native_command(_env: JNIEnv, _cls: JClass, cmd: jint, arg: jl
 }
 
 /// Brano in riproduzione (o in pausa): aggiorna notifica e sessione multimediale.
-pub fn update(title: &str, artist: &str, album: &str, cover: &str, playing: bool, pos_ms: i64, dur_ms: i64) {
+pub fn update(title: &str, artist: &str, album: &str, cover: &str, playing: bool, buffering: bool, pos_ms: i64, dur_ms: i64) {
     let Some(j) = java() else { return };
     let r = (|| -> jni::errors::Result<()> {
         let mut env = j.vm.attach_current_thread_permanently()?;
@@ -64,7 +64,7 @@ pub fn update(title: &str, artist: &str, album: &str, cover: &str, playing: bool
         env.call_static_method(
             cls,
             "update",
-            "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZJJ)V",
+            "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZZJJ)V",
             &[
                 JValue::Object(j.activity.as_obj()),
                 JValue::Object(&t),
@@ -72,6 +72,7 @@ pub fn update(title: &str, artist: &str, album: &str, cover: &str, playing: bool
                 JValue::Object(&al),
                 JValue::Object(&c),
                 JValue::Bool(playing as u8),
+                JValue::Bool(buffering as u8),
                 JValue::Long(pos_ms),
                 JValue::Long(dur_ms),
             ],
@@ -94,6 +95,28 @@ pub fn stop() {
         Ok(())
     })();
     if r.is_err() {
+        clear_exception();
+    }
+}
+
+/// Backup: apre il selettore di file di Android per salvare `file` (`save`) o per sceglierne
+/// uno da copiarci dentro. L'esito torna con `nativeCommand` (10 = salvato, 11 = da leggere).
+pub fn backup(save: bool, file: &std::path::Path) {
+    let Some(j) = java() else { return };
+    let r = (|| -> jni::errors::Result<()> {
+        let mut env = j.vm.attach_current_thread_permanently()?;
+        let cls: &JClass = j.class.as_obj().into();
+        let f = env.new_string(file.to_string_lossy())?;
+        env.call_static_method(
+            cls,
+            "backup",
+            "(Landroid/content/Context;ZLjava/lang/String;)V",
+            &[JValue::Object(j.activity.as_obj()), JValue::Bool(save as u8), JValue::Object(&f)],
+        )?;
+        Ok(())
+    })();
+    if let Err(e) = r {
+        log::warn!("backup: {e}");
         clear_exception();
     }
 }

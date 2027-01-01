@@ -4,6 +4,7 @@
 use anyhow::Result;
 use parking_lot::Mutex;
 use rusqlite::{Connection, OptionalExtension, params};
+use serde_json::{Value, json};
 use std::path::Path;
 
 use crate::model::Track;
@@ -26,6 +27,29 @@ fn now() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
+}
+
+pub fn track_json(t: &Track) -> Value {
+    json!({
+        "id": t.id, "title": t.title, "artists": t.artists, "artist_id": t.artist_id, "album": t.album,
+        "album_id": t.album_id, "duration": t.duration, "thumb": t.thumb, "video": t.is_video, "year": t.year
+    })
+}
+
+pub fn track_from_json(v: &Value) -> Option<Track> {
+    let s = |k: &str| v[k].as_str().map(String::from);
+    Some(Track {
+        id: s("id").filter(|i| !i.is_empty())?,
+        title: s("title")?,
+        artists: s("artists").unwrap_or_default(),
+        artist_id: s("artist_id"),
+        album: s("album"),
+        album_id: s("album_id"),
+        duration: v["duration"].as_u64().unwrap_or(0) as u32,
+        thumb: s("thumb").unwrap_or_default(),
+        is_video: v["video"].as_bool().unwrap_or(false),
+        year: v["year"].as_u64().unwrap_or(0) as u16,
+    })
 }
 
 impl Db {
@@ -218,6 +242,98 @@ impl Db {
         Ok(())
     }
 
+    /// Copia una playlist (stessi brani, stesso ordine) con un nuovo nome.
+    pub fn duplicate_playlist(&self, id: i64, name: &str) -> Result<i64> {
+        let mut c = self.conn.lock();
+        let tx = c.transaction()?;
+        tx.execute("INSERT INTO playlists(name,created) VALUES(?1,?2)", params![name, now()])?;
+        let new = tx.last_insert_rowid();
+        tx.execute(
+            "INSERT INTO playlist_tracks(playlist_id,pos,track_id) SELECT ?1,pos,track_id FROM playlist_tracks WHERE playlist_id=?2",
+            params![new, id],
+        )?;
+        tx.commit()?;
+        Ok(new)
+    }
+
+    // ---------- backup ----------
+
+    /// Playlist, preferiti e cronologia in un unico testo JSON (niente musica scaricata).
+    pub fn export_backup(&self) -> Result<String> {
+        let c = self.conn.lock();
+        let mut playlists = Vec::new();
+        let mut st = c.prepare("SELECT id,name,created FROM playlists ORDER BY created,id")?;
+        let rows: Vec<(i64, String, i64)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?;
+        let mut pt = c.prepare("SELECT track_id FROM playlist_tracks WHERE playlist_id=?1 ORDER BY pos")?;
+        for (id, name, created) in rows {
+            let tracks: Vec<String> = pt.query_map([id], |r| r.get(0))?.collect::<Result<_, _>>()?;
+            playlists.push(json!({"name": name, "created": created, "tracks": tracks}));
+        }
+        let mut st = c.prepare("SELECT track_id,at FROM likes ORDER BY at")?;
+        let likes: Vec<Value> = st.query_map([], |r| Ok(json!({"id": r.get::<_, String>(0)?, "at": r.get::<_, i64>(1)?})))?.collect::<Result<_, _>>()?;
+        let mut st = c.prepare("SELECT track_id,at,plays FROM history ORDER BY at")?;
+        let history: Vec<Value> = st
+            .query_map([], |r| Ok(json!({"id": r.get::<_, String>(0)?, "at": r.get::<_, i64>(1)?, "plays": r.get::<_, i64>(2)?})))?
+            .collect::<Result<_, _>>()?;
+        let mut st = c.prepare(&format!(
+            "SELECT {} FROM tracks t WHERE t.id IN (SELECT track_id FROM playlist_tracks UNION SELECT track_id FROM likes UNION SELECT track_id FROM history)",
+            Self::TRACK_COLS
+        ))?;
+        let tracks: Vec<Value> = st.query_map([], Self::row_to_track)?.filter_map(|r| r.ok()).map(|t| track_json(&t)).collect();
+        Ok(serde_json::to_string(&json!({
+            "app": "drewzer", "format": 1, "created": now(),
+            "playlists": playlists, "likes": likes, "history": history, "tracks": tracks
+        }))?)
+    }
+
+    /// Ripristina un backup SENZA cancellare nulla: le playlist con lo stesso nome ricevono i brani
+    /// mancanti, le altre vengono create. Ritorna (playlist, preferiti) contenuti nel file.
+    pub fn import_backup(&self, text: &str) -> Result<(usize, usize)> {
+        let v: Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))?;
+        if v["app"] != "drewzer" || !v["playlists"].is_array() {
+            anyhow::bail!("non è un backup di Drewzer");
+        }
+        let list = |k: &str| v[k].as_array().cloned().unwrap_or_default();
+        for t in list("tracks").iter().filter_map(track_from_json) {
+            self.upsert_track(&t)?;
+        }
+        let mut c = self.conn.lock();
+        let tx = c.transaction()?;
+        let playlists = list("playlists");
+        for p in &playlists {
+            let Some(name) = p["name"].as_str() else { continue };
+            let found: Option<i64> = tx.query_row("SELECT id FROM playlists WHERE name=?1 ORDER BY id LIMIT 1", [name], |r| r.get(0)).optional()?;
+            let id = match found {
+                Some(id) => id,
+                None => {
+                    tx.execute("INSERT INTO playlists(name,created) VALUES(?1,?2)", params![name, p["created"].as_i64().unwrap_or_else(now)])?;
+                    tx.last_insert_rowid()
+                }
+            };
+            let mut pos: i64 = tx.query_row("SELECT COALESCE(MAX(pos),-1)+1 FROM playlist_tracks WHERE playlist_id=?1", [id], |r| r.get(0))?;
+            for t in p["tracks"].as_array().into_iter().flatten().filter_map(|t| t.as_str()) {
+                pos += tx.execute("INSERT OR IGNORE INTO playlist_tracks(playlist_id,pos,track_id) VALUES(?1,?2,?3)", params![id, pos, t])? as i64;
+            }
+        }
+        let likes = list("likes");
+        for l in &likes {
+            if let Some(id) = l["id"].as_str() {
+                tx.execute("INSERT OR IGNORE INTO likes(track_id,at) VALUES(?1,?2)", params![id, l["at"].as_i64().unwrap_or_else(now)])?;
+            }
+        }
+        for h in list("history") {
+            if let Some(id) = h["id"].as_str() {
+                tx.execute(
+                    "INSERT INTO history(track_id,at,plays) VALUES(?1,?2,?3)
+                     ON CONFLICT(track_id) DO UPDATE SET at=MAX(at,?2), plays=MAX(plays,?3)",
+                    params![id, h["at"].as_i64().unwrap_or(0), h["plays"].as_i64().unwrap_or(1)],
+                )?;
+            }
+        }
+        tx.commit()?;
+        Ok((playlists.len(), likes.len()))
+    }
+
     // ---------- cronologia ----------
 
     pub fn add_history(&self, t: &Track) -> Result<()> {
@@ -350,5 +466,88 @@ impl Db {
             "INSERT OR REPLACE INTO lyrics(track_id,synced,body,source,at) VALUES(?1,?2,?3,?4,?5)",
             params![id, synced as i32, body, source, now()],
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn track(id: &str) -> Track {
+        Track { id: id.into(), title: format!("Titolo \"{id}\" è"), artists: "A, B".into(), album: Some("Al".into()), duration: 120, year: 2020, ..Default::default() }
+    }
+
+    fn db() -> Db {
+        Db::open(Path::new(":memory:")).unwrap()
+    }
+
+    fn ids(d: &Db, pl: i64) -> Vec<String> {
+        d.playlist_tracks(pl).unwrap().into_iter().map(|t| t.id).collect()
+    }
+
+    fn filled() -> (Db, i64) {
+        let d = db();
+        let pl = d.create_playlist("Estate").unwrap();
+        for i in ["c", "a", "b", "x"] {
+            d.add_to_playlist(pl, &track(i)).unwrap();
+        }
+        d.remove_from_playlist(pl, "a").unwrap(); // buco nelle posizioni
+        d.set_liked(&track("l"), true).unwrap();
+        d.add_history(&track("h")).unwrap();
+        d.add_history(&track("h")).unwrap();
+        (d, pl)
+    }
+
+    #[test]
+    fn duplicate_is_independent() {
+        let (d, pl) = filled();
+        let n = d.duplicate_playlist(pl, "Estate (copia)").unwrap();
+        assert_eq!(ids(&d, n), ["c", "b", "x"]);
+        d.remove_from_playlist(n, "c").unwrap();
+        d.add_to_playlist(n, &track("z")).unwrap();
+        assert_eq!(ids(&d, n), ["b", "x", "z"]);
+        assert_eq!(ids(&d, pl), ["c", "b", "x"]);
+        d.delete_playlist(pl).unwrap();
+        assert_eq!(ids(&d, n), ["b", "x", "z"]);
+    }
+
+    #[test]
+    fn backup_roundtrip() {
+        let (d, pl) = filled();
+        let text = d.export_backup().unwrap();
+        let e = db();
+        assert_eq!(e.import_backup(&text).unwrap(), (1, 1));
+        let p = e.playlists().unwrap();
+        assert_eq!((p.len(), p[0].name.as_str()), (1, "Estate"));
+        assert_eq!(e.playlist_tracks(p[0].id).unwrap(), d.playlist_tracks(pl).unwrap());
+        assert!(e.is_liked("l"));
+        assert_eq!(e.played_with_counts(9)[0].1, 2);
+        // due volte: niente doppioni
+        e.import_backup(&text).unwrap();
+        assert_eq!(e.playlists().unwrap().len(), 1);
+        assert_eq!(ids(&e, p[0].id), ["c", "b", "x"]);
+    }
+
+    #[test]
+    fn restore_keeps_what_is_there() {
+        let (d, _) = filled();
+        let text = d.export_backup().unwrap();
+        let e = db();
+        let mine = e.create_playlist("Estate").unwrap();
+        e.add_to_playlist(mine, &track("mia")).unwrap();
+        e.add_to_playlist(mine, &track("b")).unwrap();
+        e.create_playlist("Altra").unwrap();
+        e.import_backup(&text).unwrap();
+        assert_eq!(ids(&e, mine), ["mia", "b", "c", "x"]);
+        assert_eq!(e.playlists().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn wrong_file_changes_nothing() {
+        let (d, _) = filled();
+        for t in ["", "ciao", "{}", "[]", r#"{"app":"altro","playlists":[]}"#] {
+            assert!(d.import_backup(t).is_err(), "{t}");
+        }
+        assert_eq!(d.playlists().unwrap().len(), 1);
     }
 }

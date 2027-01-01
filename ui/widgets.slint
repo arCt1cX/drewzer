@@ -48,12 +48,13 @@ export component Pill inherits Rectangle {
     in property <bool> has-icon;
     in property <bool> primary;
     in property <bool> selected;
+    in property <bool> danger;
     in property <length> h: 40px;
     callback clicked();
     height: h;
     border-radius: self.height / 2;
-    background: primary ? (ta.pressed ? Theme.accent.darker(0.15) : ta.has-hover ? Theme.accent-hi : Theme.accent) : selected ? Theme.text : (ta.has-hover ? Theme.surface3 : Theme.surface2);
-    border-width: (primary || selected) ? 0 : 1px;
+    background: danger ? (ta.pressed ? Theme.danger.darker(0.15) : Theme.danger) : primary ? (ta.pressed ? Theme.accent.darker(0.15) : ta.has-hover ? Theme.accent-hi : Theme.accent) : selected ? Theme.text : (ta.has-hover ? Theme.surface3 : Theme.surface2);
+    border-width: (primary || selected || danger) ? 0 : 1px;
     border-color: Theme.line;
     animate background { duration: Theme.fast; }
     HorizontalLayout {
@@ -66,14 +67,14 @@ export component Pill inherits Rectangle {
             width: 18px;
             height: 18px;
             y: (parent.height - self.height) / 2;
-            colorize: (root.primary || root.selected) ? Theme.on-accent : Theme.text;
+            colorize: (root.primary || root.selected || root.danger) ? Theme.on-accent : Theme.text;
         }
         Text {
             text: root.text;
             vertical-alignment: center;
             font-size: 13.5px;
             font-weight: 600;
-            color: (root.primary || root.selected) ? Theme.on-accent : Theme.text;
+            color: (root.primary || root.selected || root.danger) ? Theme.on-accent : Theme.text;
         }
     }
     ta := TouchArea {

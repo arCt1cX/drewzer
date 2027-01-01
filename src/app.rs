@@ -60,6 +60,8 @@ pub(crate) fn media_command(cmd: i32, arg: i64) {
             3 => c.next(true),
             4 => c.prev(),
             5 => c.seek_to(arg as f64 / 1000.0),
+            10 => c.backup_done(arg != 0),
+            11 => c.restore_backup(),
             _ => {}
         }
     });
@@ -182,6 +184,8 @@ pub struct State {
 
     detail: Option<DetailView>,
     detail_gen: u64,
+    /// testo cercato dentro la playlist aperta
+    filter: String,
 
     home_shelves: Vec<ShelfDef>,
     explore_shelves: Vec<ShelfDef>,
@@ -205,6 +209,12 @@ pub struct State {
     playing: bool,
     position: f64,
     duration: f64,
+    /// ultima posizione vista avanzare, e quando (per accorgersi che mancano i dati)
+    last_pos: f64,
+    last_move: std::time::Instant,
+    stalled: bool,
+    /// ultimo salvataggio della posizione (telefono)
+    pos_saved: std::time::Instant,
     pending: Option<Pending>,
     prefetch: Option<(String, Arc<StreamBuf>)>,
     /// Buffer di rete passati al motore dall'ultimo cambio brano.
@@ -385,6 +395,9 @@ pub fn run(phone: bool, dir: Option<PathBuf>) -> anyhow::Result<()> {
         }
     }
     ctl.show_window();
+    if phone {
+        ctl.restore_session();
+    }
     ctl.start_timer();
     ctl.load_home();
 
@@ -408,6 +421,7 @@ pub fn run(phone: bool, dir: Option<PathBuf>) -> anyhow::Result<()> {
 
     slint::run_event_loop_until_quit()?;
     ctl.save_state();
+    ctl.save_session();
     // chiusura ordinata: prima i controlli multimediali e l'audio, poi l'uscita
     #[cfg(not(target_os = "android"))]
     if let Some(m) = ctl.media.borrow_mut().take() {
@@ -457,6 +471,7 @@ impl Ctl {
             query_timer: None,
             detail: None,
             detail_gen: 0,
+            filter: String::new(),
             home_shelves: vec![],
             explore_shelves: vec![],
             explore_loading: false,
@@ -475,6 +490,10 @@ impl Ctl {
             playing: false,
             position: 0.0,
             duration: 0.0,
+            last_pos: -1.0,
+            last_move: std::time::Instant::now(),
+            stalled: false,
+            pos_saved: std::time::Instant::now(),
             pending: None,
             prefetch: None,
             cur_buf: Vec::new(),
@@ -758,6 +777,7 @@ impl Ctl {
                 c.album.as_deref().unwrap_or(""),
                 &c.thumb_big(),
                 st.playing,
+                st.stalled,
                 (st.position * 1000.0) as i64,
                 (st.duration * 1000.0) as i64,
             ),
@@ -977,6 +997,10 @@ impl Ctl {
         cb!(on_download_detail, |c| c.download_detail());
         cb!(on_rename_playlist, |c, name: SharedString| c.rename_playlist(&name));
         cb!(on_delete_playlist, |c| c.delete_playlist());
+        cb!(on_duplicate_playlist, |c| c.duplicate_playlist());
+        cb!(on_filter_detail, |c, q: SharedString| c.filter_detail(&q));
+        cb!(on_backup_save, |c| c.backup_save());
+        cb!(on_backup_restore, |c| c.backup_restore());
         cb!(on_play_pause, |c| c.play_pause());
         cb!(on_next, |c| c.next(true));
         cb!(on_prev, |c| c.prev());
@@ -1959,6 +1983,17 @@ impl Ctl {
     // -----------------------------------------------------------------------
 
     fn load_detail(self: &Rc<Self>, kind: CardKind, id: String) {
+        // pagina nuova: la ricerca dentro la playlist di prima non vale più
+        self.st.borrow_mut().filter.clear();
+        self.with_app(|a| {
+            a.set_d_filter(ss(""));
+            a.set_d_searching(false);
+            a.set_confirm_delete(false);
+        });
+        self.load_detail_keep(kind, id);
+    }
+
+    fn load_detail_keep(self: &Rc<Self>, kind: CardKind, id: String) {
         let tok = {
             let mut st = self.st.borrow_mut();
             st.detail_gen += 1;
@@ -2106,7 +2141,24 @@ impl Ctl {
         let Some(d) = self.st.borrow().detail.clone() else { return };
         self.st.borrow_mut().lists.insert("detail".into(), d.tracks.clone());
         let numbered = matches!(d.kind, CardKind::Album);
-        let tm = self.track_model(&d.tracks, numbered || matches!(d.kind, CardKind::LocalPlaylist | CardKind::Playlist | CardKind::Liked));
+        let numbered = numbered || matches!(d.kind, CardKind::LocalPlaylist | CardKind::Playlist | CardKind::Liked);
+        let filter = self.st.borrow().filter.clone();
+        let tm = if filter.is_empty() {
+            self.track_model(&d.tracks, numbered)
+        } else {
+            let (nums, found): (Vec<i32>, Vec<Track>) =
+                d.tracks.iter().enumerate().filter(|(_, t)| matches_filter(t, &filter)).map(|(i, t)| (i as i32 + 1, t.clone())).unzip();
+            let m = self.track_model(&found, numbered);
+            // il numero resta quello che il brano ha nella playlist
+            for (i, n) in nums.into_iter().enumerate().filter(|_| numbered) {
+                if let Some(mut r) = m.row_data(i) {
+                    r.num = n;
+                    m.set_row_data(i, r);
+                }
+            }
+            self.st.borrow_mut().lists.insert("dfilter".into(), found);
+            m
+        };
         let shelves: Vec<ShelfDef> = d
             .shelves
             .iter()
@@ -2123,6 +2175,7 @@ impl Ctl {
         self.with_app(|a| {
             a.set_d_kind(ss(d.kind.as_str()));
             a.set_d_tracks(ModelRc::from(tm.clone()));
+            a.set_d_count(d.tracks.len() as i32);
             a.set_d_shelves(sm);
             a.set_d_loading(d.loading);
             a.set_d_error(ss(&d.error));
@@ -2130,6 +2183,12 @@ impl Ctl {
         });
         self.st.borrow_mut().models.d_tracks = Some(tm);
         self.render_detail_header();
+    }
+
+    /// Cerca dentro la playlist aperta (titolo, artisti, album).
+    fn filter_detail(self: &Rc<Self>, q: &str) {
+        self.st.borrow_mut().filter = q.trim().to_string();
+        self.render_detail();
     }
 
     fn render_detail_header(self: &Rc<Self>) {
@@ -2270,7 +2329,7 @@ impl Ctl {
     fn reload_local_detail(self: &Rc<Self>, pl: i64) {
         let is_it = matches!(&self.st.borrow().nav, Nav::Detail(CardKind::LocalPlaylist, i) if i == &pl.to_string());
         if is_it {
-            self.load_detail(CardKind::LocalPlaylist, pl.to_string());
+            self.load_detail_keep(CardKind::LocalPlaylist, pl.to_string());
         }
     }
 
@@ -2326,6 +2385,130 @@ impl Ctl {
         }
     }
 
+    fn duplicate_playlist(self: &Rc<Self>) {
+        let Some(pl) = self.current_local_playlist() else { return };
+        let Some(name) = self.svc.db.playlist_name(pl) else { return };
+        let taken: Vec<String> = self.svc.db.playlists().unwrap_or_default().into_iter().map(|p| p.name).collect();
+        let name = copy_name(&name, tr("copy", "copia"), &taken);
+        match self.svc.db.duplicate_playlist(pl, &name) {
+            Ok(new) => {
+                self.render_playlists();
+                self.go(Nav::Detail(CardKind::LocalPlaylist, new.to_string()));
+                self.toast(tf!("Created \"{name}\"", "Creata \"{name}\""));
+            }
+            Err(e) => {
+                log::warn!("copia playlist: {e}");
+                self.toast(tr("Error", "Errore"));
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Backup (telefono): il file lo sceglie l'utente col selettore di Android
+    // -----------------------------------------------------------------------
+
+    fn backup_file(&self) -> PathBuf {
+        self.svc.data_dir.join("drewzer-backup.json")
+    }
+
+    fn backup_save(self: &Rc<Self>) {
+        let r = self.svc.db.export_backup().and_then(|t| Ok(std::fs::write(self.backup_file(), t)?));
+        if let Err(e) = r {
+            log::warn!("backup: {e}");
+            self.toast(tr("Backup failed", "Backup non riuscito"));
+            return;
+        }
+        #[cfg(target_os = "android")]
+        crate::phone::backup(true, &self.backup_file());
+        #[cfg(not(target_os = "android"))]
+        self.backup_done(true);
+    }
+
+    fn backup_done(self: &Rc<Self>, ok: bool) {
+        self.toast(if ok { tr("Backup saved", "Backup salvato") } else { tr("Backup failed", "Backup non riuscito") });
+    }
+
+    fn backup_restore(self: &Rc<Self>) {
+        #[cfg(target_os = "android")]
+        crate::phone::backup(false, &self.backup_file());
+        #[cfg(not(target_os = "android"))]
+        self.restore_backup();
+    }
+
+    /// Il file scelto è stato copiato in `backup_file`: unisce i dati a quelli presenti.
+    fn restore_backup(self: &Rc<Self>) {
+        let r = std::fs::read_to_string(self.backup_file()).map_err(anyhow::Error::from).and_then(|t| self.svc.db.import_backup(&t));
+        let _ = std::fs::remove_file(self.backup_file());
+        match r {
+            Ok((p, l)) => {
+                let liked = self.svc.db.liked_ids();
+                self.st.borrow_mut().liked = liked;
+                self.refresh_flags();
+                self.render_playlists();
+                self.toast(tf!("Restored: {p} playlists, {l} favorites", "Ripristinati: {p} playlist, {l} preferiti"));
+            }
+            Err(e) => {
+                log::warn!("ripristino: {e}");
+                self.toast(tr("This isn't a Drewzer backup", "Questo file non è un backup di Drewzer"));
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Sessione (telefono): Android può chiudere l'app quando vuole; riaprendola si ritrovano
+    // brano, coda e punto in cui si era, in pausa.
+    // -----------------------------------------------------------------------
+
+    fn save_session(&self) {
+        if !self.phone {
+            return;
+        }
+        let st = self.st.borrow();
+        if st.cur.is_none() || st.queue.is_empty() {
+            return;
+        }
+        let list = |v: &[Track]| v.iter().map(crate::db::track_json).collect::<Vec<_>>();
+        let v = serde_json::json!({"queue": list(&st.queue), "qpos": st.qpos, "context": st.context});
+        self.svc.db.set_setting("session", &v.to_string());
+        self.svc.db.set_setting("session_pos", &format!("{:.1}", st.position));
+    }
+
+    fn save_session_pos(&self) {
+        if self.phone {
+            let pos = self.st.borrow().position;
+            self.st.borrow_mut().pos_saved = std::time::Instant::now();
+            self.svc.db.set_setting("session_pos", &format!("{pos:.1}"));
+        }
+    }
+
+    fn restore_session(self: &Rc<Self>) {
+        let db = &self.svc.db;
+        let Some(v) = db.get_setting("session").and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) else { return };
+        let queue: Vec<Track> = v["queue"].as_array().into_iter().flatten().filter_map(crate::db::track_from_json).collect();
+        let qpos = v["qpos"].as_u64().unwrap_or(0) as usize;
+        let Some(t) = queue.get(qpos).cloned() else { return };
+        let pos: f64 = db.get_setting("session_pos").and_then(|p| p.parse().ok()).unwrap_or(0.0);
+        self.register(&queue);
+        let key = self.new_key();
+        {
+            let mut st = self.st.borrow_mut();
+            st.original = queue.clone();
+            st.queue = queue;
+            st.qpos = qpos;
+            st.context = v["context"].as_str().unwrap_or("").to_string();
+            st.cur_key = key;
+            st.duration = t.duration as f64;
+            st.position = if st.duration > 0.0 && pos > st.duration - 2.0 { 0.0 } else { pos.max(0.0) };
+            st.cur = Some(t.clone());
+            st.playing = false;
+        }
+        // l'audio si carica solo premendo play (vedi play_pause)
+        self.render_now_playing();
+        self.render_queue();
+        self.refresh_flags();
+        self.fetch_lyrics(&t);
+    }
+
     fn go_album(self: &Rc<Self>, id: &str) {
         let Some(t) = self.find_track(id) else { return };
         match t.album_id {
@@ -2378,6 +2561,17 @@ impl Ctl {
     fn play_in(self: &Rc<Self>, list: &str, idx: usize) {
         if list == "queue" {
             self.jump_queue(idx);
+            return;
+        }
+        if list == "dfilter" {
+            // brano trovato cercando nella playlist: suona tutta la playlist a partire da lì
+            let st = self.st.borrow();
+            let id = st.lists.get("dfilter").and_then(|l| l.get(idx)).map(|t| t.id.clone());
+            let i = st.lists.get("detail").and_then(|l| l.iter().position(|t| Some(&t.id) == id.as_ref()));
+            drop(st);
+            if let Some(i) = i {
+                self.play_in("detail", i);
+            }
             return;
         }
         let tracks = self.st.borrow().lists.get(list).cloned().unwrap_or_default();
@@ -2444,6 +2638,7 @@ impl Ctl {
             st.playing = autoplay;
         }
         let _ = self.svc.db.add_history(&t);
+        self.save_session();
         self.with_app(|a| a.set_buffering(true));
         self.render_now_playing();
         self.render_queue();
@@ -2499,9 +2694,9 @@ impl Ctl {
                 Ok(info) => {
                     let buf = StreamBuf::new(info.size);
                     let b2 = buf.clone();
-                    let url = info.url.clone();
+                    let (id, inf) = (t.id.clone(), info.clone());
                     let svc2 = svc.clone();
-                    tokio::spawn(async move { svc2.yt.inner.fill(&url, b2).await });
+                    tokio::spawn(async move { svc2.yt.inner.fill(&id, &inf, b2).await });
                     ui(move |c| {
                         let still = c.st.borrow().cur_key == key || c.st.borrow().pending.as_ref().map(|p| p.key) == Some(key);
                         if !still {
@@ -2596,6 +2791,7 @@ impl Ctl {
                     };
                     if let Some(t) = t {
                         let _ = self.svc.db.add_history(&t);
+                        self.save_session();
                         self.render_now_playing();
                         self.render_queue();
                         self.refresh_flags();
@@ -2990,6 +3186,8 @@ impl Ctl {
             }
             self.st.borrow_mut().playing = true;
         }
+        self.reset_stall();
+        self.save_session();
         let p = self.st.borrow().playing;
         self.with_app(|a| a.set_playing(p));
         self.update_tray();
@@ -3262,6 +3460,10 @@ impl Ctl {
         if cur_key == 0 {
             return;
         }
+        self.watch_stall(cur_key, playing);
+        if playing && self.phone && self.st.borrow().pos_saved.elapsed() > Duration::from_secs(10) {
+            self.save_session_pos();
+        }
         let Some((key, pos)) = self.eng.position() else { return };
         if key != cur_key {
             return;
@@ -3299,6 +3501,43 @@ impl Ctl {
         }
     }
 
+    fn reset_stall(&self) {
+        let was = {
+            let mut st = self.st.borrow_mut();
+            st.last_move = std::time::Instant::now();
+            st.last_pos = -1.0;
+            std::mem::take(&mut st.stalled)
+        };
+        if was {
+            self.with_app(|a| a.set_buffering(false));
+        }
+    }
+
+    /// Musica "in riproduzione" ma posizione ferma = mancano i dati (rete): mostra il
+    /// caricamento e ferma anche il tempo nella notifica, che altrimenti va avanti nel silenzio.
+    fn watch_stall(self: &Rc<Self>, cur_key: u64, playing: bool) {
+        let pos = self.eng.position().filter(|p| p.0 == cur_key).map(|p| p.1);
+        let change = {
+            let mut st = self.st.borrow_mut();
+            let moved = pos.is_some_and(|p| (p - st.last_pos).abs() > 0.01);
+            if let Some(p) = pos {
+                st.last_pos = p;
+            }
+            if moved || !playing {
+                st.last_move = std::time::Instant::now();
+            }
+            let stalled = playing && st.last_move.elapsed() > Duration::from_millis(1500);
+            (stalled != st.stalled).then(|| {
+                st.stalled = stalled;
+                stalled
+            })
+        };
+        if let Some(stalled) = change {
+            self.with_app(|a| a.set_buffering(stalled));
+            self.update_tray();
+        }
+    }
+
     fn prefetch_next(self: &Rc<Self>) {
         let next = {
             let st = self.st.borrow();
@@ -3329,8 +3568,8 @@ impl Ctl {
                 let buf = StreamBuf::new(info.size);
                 let b2 = buf.clone();
                 let svc2 = svc.clone();
-                let url = info.url.clone();
-                tokio::spawn(async move { svc2.yt.inner.fill(&url, b2).await });
+                let (id, inf) = (t.id.clone(), info.clone());
+                tokio::spawn(async move { svc2.yt.inner.fill(&id, &inf, b2).await });
                 ui(move |c| {
                     let mut st = c.st.borrow_mut();
                     if st.prefetch.as_ref().map(|p| p.0 == t.id).unwrap_or(false) {
@@ -3392,7 +3631,7 @@ impl Ctl {
                 } else {
                     let info = svc.yt.stream(&id).await?;
                     let buf = StreamBuf::new(info.size);
-                    svc.yt.inner.fill(&info.url, buf.clone()).await;
+                    svc.yt.inner.fill(&id, &info, buf.clone()).await;
                     let (b, d) = (buf.clone(), dest.clone());
                     tokio::task::spawn_blocking(move || b.save_to(&d)).await??;
                 }
@@ -3492,6 +3731,43 @@ impl Ctl {
             a.set_ram_text(ss(tf!("memory in use: {}", "memoria in uso: {}", images::fmt_bytes(ram))));
         });
     }
+}
+
+/// Minuscole e senza accenti, per cercare "perche" e trovare "Perché".
+fn fold(s: &str) -> String {
+    s.chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
+            'è' | 'é' | 'ê' | 'ë' => 'e',
+            'ì' | 'í' | 'î' | 'ï' => 'i',
+            'ò' | 'ó' | 'ô' | 'õ' | 'ö' => 'o',
+            'ù' | 'ú' | 'û' | 'ü' => 'u',
+            'ç' => 'c',
+            'ñ' => 'n',
+            '’' => '\'',
+            c => c,
+        })
+        .collect()
+}
+
+/// Tutte le parole cercate devono comparire (in qualsiasi ordine) in titolo, artisti o album.
+fn matches_filter(t: &Track, q: &str) -> bool {
+    let hay = fold(&format!("{} {} {}", t.title, t.artists, t.album.as_deref().unwrap_or("")));
+    fold(q).split_whitespace().all(|w| hay.contains(w))
+}
+
+/// "Estate" → "Estate (copia)", poi "Estate (copia 2)", "Estate (copia 3)"…
+fn copy_name(name: &str, word: &str, taken: &[String]) -> String {
+    // la copia di una copia non diventa "Estate (copia) (copia)"
+    let base = match name.rfind(&format!(" ({word}")) {
+        Some(i) if name.ends_with(')') => &name[..i],
+        _ => name,
+    };
+    (1..)
+        .map(|n| if n == 1 { format!("{base} ({word})") } else { format!("{base} ({word} {n})") })
+        .find(|c| !taken.contains(c))
+        .unwrap()
 }
 
 /// Fino a 4 copertine diverse (per i mosaici).

@@ -15,10 +15,13 @@ pub struct Yt {
     pub inner: Inner,
 }
 
+#[derive(Clone)]
 pub struct StreamInfo {
     pub url: String,
     pub size: u64,
     pub duration: u32,
+    /// Sessione (visitorData) con cui è stato ottenuto il link; vuota = altro client.
+    pub session: String,
 }
 
 pub struct AlbumPage {
@@ -351,27 +354,32 @@ impl Yt {
     /// Usa il client InnerTube visionOS (come NewPipe/Spotube): link diretti,
     /// nessuna decifratura JS, nessun PO token. Fallback: rustypipe.
     pub async fn stream(&self, track_id: &str) -> Result<StreamInfo> {
-        match self.inner.stream(track_id).await {
-            Ok(s) => Ok(s),
+        let limited = match self.inner.stream(track_id).await {
+            Ok((s, true)) => return Ok(s),
+            Ok((s, false)) => Some(s),
             Err(e) => {
-                log::warn!("stream visionOS fallito ({e}), riprovo con visitorData nuovo");
-                self.inner.reset_visitor();
-                match self.inner.stream(track_id).await {
-                    Ok(s) => Ok(s),
-                    Err(e2) => {
-                        log::warn!("stream visionOS fallito di nuovo ({e2}), provo rustypipe");
-                        let p = self.q().player(track_id).await?;
-                        let s = p
-                            .audio_streams
-                            .iter()
-                            .filter(|s| matches!(s.codec, AudioCodec::Mp4a) && s.drm_systems.is_empty())
-                            .max_by_key(|s| s.bitrate)
-                            .ok_or_else(|| anyhow!("nessuno stream AAC disponibile"))?;
-                        Ok(StreamInfo { url: s.url.clone(), size: s.size, duration: p.details.duration })
-                    }
-                }
+                log::warn!("stream visionOS fallito: {e}");
+                None
             }
+        };
+        log::warn!("provo rustypipe");
+        match self.stream_rustypipe(track_id).await {
+            Ok(s) if self.inner.whole(&s).await => Ok(s),
+            // meglio il primo minuto (e `fill` che continua a cercare una sessione buona) che niente
+            Ok(s) => Ok(limited.unwrap_or(s)),
+            Err(e) => limited.ok_or(e),
         }
+    }
+
+    async fn stream_rustypipe(&self, track_id: &str) -> Result<StreamInfo> {
+        let p = self.q().player(track_id).await?;
+        let s = p
+            .audio_streams
+            .iter()
+            .filter(|s| matches!(s.codec, AudioCodec::Mp4a) && s.drm_systems.is_empty())
+            .max_by_key(|s| s.bitrate)
+            .ok_or_else(|| anyhow!("nessuno stream AAC disponibile"))?;
+        Ok(StreamInfo { url: s.url.clone(), size: s.size, duration: p.details.duration, session: String::new() })
     }
 
     pub fn http(&self) -> &reqwest::Client {
@@ -382,8 +390,24 @@ impl Yt {
 /// Client InnerTube minimale per gli stream (replica del flusso NewPipe v0.26.5).
 pub struct Inner {
     http: reqwest::Client,
-    visitor: parking_lot::Mutex<Option<(String, std::time::Instant)>>,
+    visitor: parking_lot::Mutex<Option<Session>>,
 }
+
+/// Sessione anonima di YouTube (visitorData).
+///
+/// Da dicembre 2026 YouTube ne limita una parte (~1 su 3): i link funzionano solo per il primo
+/// MB circa (un minuto), poi HTTP 403 su tutto il resto. Dipende dalla sessione, non dal brano:
+/// con una sessione limitata OGNI canzone diventa muta dopo un po', con una nuova di solito no.
+/// Quindi: si controlla che la fine del file sia leggibile, e se no si cambia sessione.
+struct Session {
+    id: String,
+    at: std::time::Instant,
+    /// Un file intero è risultato leggibile: niente controllo sui brani successivi.
+    good: bool,
+}
+
+/// Quante sessioni provare prima di accontentarsi.
+const SESSION_TRIES: usize = 8;
 
 const VOS_VER: &str = "1.02";
 const VOS_MODEL: &str = "RealityDevice14,1";
@@ -425,14 +449,37 @@ impl Inner {
         serde_json::json!({"client": c, "request": {"internalExperimentFlags": [], "useSsl": true}, "user": {"lockedSafetyMode": false}})
     }
 
-    pub fn reset_visitor(&self) {
-        *self.visitor.lock() = None;
+    /// Scarta la sessione `id` (se nel frattempo non è già stata cambiata).
+    fn drop_session(&self, id: &str) {
+        let mut g = self.visitor.lock();
+        if g.as_ref().is_some_and(|s| s.id == id) {
+            *g = None;
+        }
+    }
+
+    fn session_good(&self, id: &str) -> bool {
+        self.visitor.lock().as_ref().is_some_and(|s| s.id == id && s.good)
+    }
+
+    /// Il link dà anche la FINE del file? Falso solo se YouTube la rifiuta (403): un errore di
+    /// rete non dice nulla sulla sessione.
+    async fn whole(&self, s: &StreamInfo) -> bool {
+        let last = s.size.saturating_sub(1);
+        let r = self
+            .http
+            .get(&s.url)
+            .header("User-Agent", VOS_UA)
+            .header("Range", format!("bytes={last}-{last}"))
+            .timeout(std::time::Duration::from_secs(8))
+            .send()
+            .await;
+        !matches!(r, Ok(r) if r.status() == reqwest::StatusCode::FORBIDDEN)
     }
 
     async fn visitor_data(&self) -> Result<String> {
-        if let Some((v, at)) = self.visitor.lock().as_ref() {
-            if at.elapsed() < std::time::Duration::from_secs(3600 * 6) {
-                return Ok(v.clone());
+        if let Some(s) = self.visitor.lock().as_ref() {
+            if s.at.elapsed() < std::time::Duration::from_secs(3600 * 6) {
+                return Ok(s.id.clone());
             }
         }
         let v: serde_json::Value = self
@@ -449,15 +496,52 @@ impl Inner {
         if vd.is_empty() {
             return Err(anyhow!("visitorData non disponibile"));
         }
-        *self.visitor.lock() = Some((vd.clone(), std::time::Instant::now()));
+        *self.visitor.lock() = Some(Session { id: vd.clone(), at: std::time::Instant::now(), good: false });
         Ok(vd)
     }
 
-    pub async fn stream(&self, id: &str) -> Result<StreamInfo> {
-        let vd = self.visitor_data().await?;
+    /// Link dello stream, cambiando sessione finché il file è leggibile per intero.
+    /// Il bool dice se lo è (falso = tutte le sessioni provate erano limitate).
+    pub async fn stream(&self, id: &str) -> Result<(StreamInfo, bool)> {
+        let mut limited = None;
+        let mut errors = 0;
+        for n in 1..=SESSION_TRIES {
+            let vd = match self.visitor_data().await {
+                Ok(v) => v,
+                Err(e) => return limited.map(|s| (s, false)).ok_or(e),
+            };
+            match self.stream_with(id, &vd).await {
+                Ok(s) => {
+                    if self.session_good(&vd) {
+                        return Ok((s, true));
+                    }
+                    if self.whole(&s).await {
+                        if let Some(v) = self.visitor.lock().as_mut().filter(|v| v.id == vd) {
+                            v.good = true;
+                        }
+                        return Ok((s, true));
+                    }
+                    log::warn!("sessione YouTube limitata ({n}/{SESSION_TRIES}): ne provo un'altra");
+                    limited = Some(s);
+                }
+                Err(e) => {
+                    // brano non disponibile o sessione scaduta: un solo altro tentativo
+                    errors += 1;
+                    if errors > 1 {
+                        return limited.map(|s| (s, false)).ok_or(e);
+                    }
+                    log::warn!("stream: {e}, riprovo con una sessione nuova");
+                }
+            }
+            self.drop_session(&vd);
+        }
+        limited.map(|s| (s, false)).ok_or_else(|| anyhow!("nessuno stream"))
+    }
+
+    async fn stream_with(&self, id: &str, vd: &str) -> Result<StreamInfo> {
         let cpn = rand_str(16);
         let body = serde_json::json!({
-            "context": Self::context(Some(&vd)),
+            "context": Self::context(Some(vd)),
             "videoId": id, "cpn": cpn, "contentCheckOk": true, "racyCheckOk": true
         });
         let p: serde_json::Value = self
@@ -488,12 +572,17 @@ impl Inner {
         if size == 0 {
             return Err(anyhow!("dimensione stream sconosciuta"));
         }
-        Ok(StreamInfo { url, size, duration })
+        Ok(StreamInfo { url, size, duration, session: vd.to_string() })
     }
 
     /// Scarica lo stream in `buf` a blocchi (Range), primo blocco piccolo per partire subito.
-    pub async fn fill(&self, url: &str, buf: std::sync::Arc<crate::audio::stream::StreamBuf>) {
+    /// Se YouTube smette di dare dati (403: sessione limitata, link scaduto, rete cambiata da
+    /// Wi-Fi a mobile) chiede un link nuovo e prosegue dallo stesso byte: chi ascolta non se ne
+    /// accorge, c'è già musica scaricata in attesa.
+    pub async fn fill(&self, id: &str, info: &StreamInfo, buf: std::sync::Arc<crate::audio::stream::StreamBuf>) {
         let size = buf.total();
+        let mut url = info.url.clone();
+        let mut session = info.session.clone();
         let mut pos = 0u64;
         let mut chunk = 384 * 1024u64;
         let mut retries = 0u64;
@@ -507,13 +596,15 @@ impl Inner {
             let end = (pos + chunk - 1).min(size - 1);
             let res = self
                 .http
-                .get(url)
+                .get(&url)
                 .header("User-Agent", VOS_UA)
                 .header("Range", format!("bytes={pos}-{end}"))
                 .send()
                 .await;
+            let mut refused = false;
             let ok = match res {
-                Ok(r) if r.status().is_success() => {
+                // 200 a metà file = intervallo ignorato: sarebbero i byte sbagliati
+                Ok(r) if r.status() == reqwest::StatusCode::PARTIAL_CONTENT || (pos == 0 && r.status().is_success()) => {
                     use futures_util::StreamExt;
                     let mut s = r.bytes_stream();
                     let mut got = 0u64;
@@ -540,7 +631,8 @@ impl Inner {
                     fine && got > 0
                 }
                 Ok(r) => {
-                    log::warn!("download stream: HTTP {}", r.status());
+                    log::warn!("download stream: HTTP {} a {pos}/{size}", r.status());
+                    refused = r.status().is_client_error();
                     false
                 }
                 Err(e) => {
@@ -559,6 +651,22 @@ impl Inner {
                 }
                 // più piccolo dopo un errore: su rete lenta un blocco da 4 MB può non finire mai
                 chunk = 384 * 1024;
+                if refused {
+                    self.drop_session(&session);
+                    match self.stream(id).await {
+                        // stesso file (stessa dimensione) → si continua da `pos`
+                        Ok((s, _)) if s.size == size => {
+                            log::info!("download stream: link nuovo, riprendo da {pos}");
+                            url = s.url;
+                            session = s.session;
+                            if retries <= 2 {
+                                continue;
+                            }
+                        }
+                        Ok((s, _)) => log::warn!("download stream: file diverso ({} invece di {size})", s.size),
+                        Err(e) => log::warn!("download stream: link nuovo non ottenuto: {e}"),
+                    }
+                }
                 tokio::time::sleep(std::time::Duration::from_millis((400 * retries).min(3000))).await;
             }
         }

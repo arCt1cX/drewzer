@@ -2301,9 +2301,9 @@ impl TvCtl {
                 Ok(info) => {
                     let buf = StreamBuf::new(info.size);
                     let b2 = buf.clone();
-                    let url = info.url.clone();
+                    let (id, inf) = (t.id.clone(), info.clone());
                     let svc2 = svc.clone();
-                    tokio::spawn(async move { svc2.yt.inner.fill(&url, b2).await });
+                    tokio::spawn(async move { svc2.yt.inner.fill(&id, &inf, b2).await });
                     ui(move |c| {
                         let still = c.st.borrow().cur_key == key || c.st.borrow().pending.as_ref().map(|p| p.key) == Some(key);
                         if !still {
@@ -2827,8 +2827,8 @@ impl TvCtl {
                 let buf = StreamBuf::new(info.size);
                 let b2 = buf.clone();
                 let svc2 = svc.clone();
-                let url = info.url.clone();
-                tokio::spawn(async move { svc2.yt.inner.fill(&url, b2).await });
+                let (id, inf) = (t.id.clone(), info.clone());
+                tokio::spawn(async move { svc2.yt.inner.fill(&id, &inf, b2).await });
                 ui(move |c| {
                     let mut st = c.st.borrow_mut();
                     if st.prefetch.as_ref().map(|p| p.0 == t.id).unwrap_or(false) {

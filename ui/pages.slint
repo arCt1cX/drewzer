@@ -1,6 +1,6 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme, App, TrackRow, CardRow, Shelf } from "theme.slint";
-import { IconButton, Pill, Cover, Spinner, TabBar, Segmented, EqBand, TrackList, CardGrid, GenreGrid, ShelfView, SectionTitle } from "widgets.slint";
+import { SearchBox, IconButton, Pill, Cover, Spinner, TabBar, Segmented, EqBand, TrackList, CardGrid, GenreGrid, ShelfView, SectionTitle } from "widgets.slint";
 
 component Page inherits ScrollView {
     in property <length> max-content: 1500px;
@@ -270,7 +270,7 @@ export component DetailPage inherits Rectangle {
                         spacing: 10px;
                         alignment: start;
                         padding-top: 8px;
-                        if App.d-tracks.length > 0: Pill {
+                        if App.d-count > 0: Pill {
                             text: @tr("Play");
                             primary: true;
                             has-icon: true;
@@ -278,21 +278,21 @@ export component DetailPage inherits Rectangle {
                             h: 46px;
                             clicked => { App.play-detail(false); }
                         }
-                        if App.d-tracks.length > 1: Pill {
+                        if App.d-count > 1: Pill {
                             text: @tr("Shuffle");
                             has-icon: true;
                             icon: @image-url("icons/shuffle.svg");
                             h: 46px;
                             clicked => { App.play-detail(true); }
                         }
-                        if App.d-tracks.length > 0 && App.d-kind != "downloads": Pill {
+                        if App.d-count > 0 && App.d-kind != "downloads": Pill {
                             text: @tr("Download");
                             has-icon: true;
                             icon: @image-url("icons/download.svg");
                             h: 46px;
                             clicked => { App.download-detail(); }
                         }
-                        if App.d-tracks.length > 0 && (App.d-kind == "album" || App.d-kind == "playlist"): Pill {
+                        if App.d-count > 0 && (App.d-kind == "album" || App.d-kind == "playlist"): Pill {
                             text: @tr("Save as playlist");
                             has-icon: true;
                             icon: @image-url("icons/library-add.svg");
@@ -306,8 +306,13 @@ export component DetailPage inherits Rectangle {
                         }
                         if App.d-editable: IconButton {
                             size: 46px;
+                            icon: @image-url("icons/copy.svg");
+                            clicked => { App.duplicate-playlist(); }
+                        }
+                        if App.d-editable: IconButton {
+                            size: 46px;
                             icon: @image-url("icons/trash.svg");
-                            clicked => { App.delete-playlist(); }
+                            clicked => { App.confirm-delete = true; }
                         }
                     }
                 }
@@ -323,14 +328,30 @@ export component DetailPage inherits Rectangle {
                 text: App.d-error;
             }
             if !App.d-loading && App.d-tracks.length > 0 && App.d-kind == "artist": SectionTitle { text: @tr("Popular songs"); }
+            // ricerca dentro la playlist
+            if !App.d-loading && App.d-count > 1 && (App.d-kind == "local" || App.d-kind == "liked" || App.d-kind == "downloads" || App.d-kind == "playlist"): HorizontalLayout {
+                alignment: start;
+                SearchBox {
+                    width: 340px;
+                    height: 40px;
+                    text <=> App.d-filter;
+                    placeholder: @tr("Search in this playlist");
+                    edited(t) => { App.filter-detail(t); }
+                }
+            }
+            if !App.d-loading && App.d-count > 0 && App.d-tracks.length == 0: EmptyState {
+                icon: @image-url("icons/search.svg");
+                title: @tr("No results");
+                text: @tr("No song in this playlist matches.");
+            }
             if !App.d-loading && App.d-tracks.length > 0: TrackList {
                 tracks: App.d-tracks;
-                list: "detail";
+                list: App.d-filter == "" ? "detail" : "dfilter";
                 show-album: App.d-kind != "album";
                 show-cover: App.d-kind != "album";
                 editable: App.d-editable;
             }
-            if !App.d-loading && App.d-tracks.length == 0 && App.d-shelves.length == 0 && App.d-error == "" && (App.d-kind == "local" || App.d-kind == "liked" || App.d-kind == "downloads"): EmptyState {
+            if !App.d-loading && App.d-count == 0 && App.d-shelves.length == 0 && App.d-error == "" && (App.d-kind == "local" || App.d-kind == "liked" || App.d-kind == "downloads"): EmptyState {
                 icon: App.d-kind == "liked" ? @image-url("icons/heart.svg") : App.d-kind == "downloads" ? @image-url("icons/download.svg") : @image-url("icons/playlist-add.svg");
                 title: App.d-kind == "liked" ? @tr("No favorites yet") : App.d-kind == "downloads" ? @tr("No downloaded songs") : @tr("Empty playlist");
                 text: App.d-kind == "liked" ? @tr("Tap the heart on a song to find it here.") : App.d-kind == "downloads" ? @tr("Download songs, albums or playlists to listen offline.") : @tr("Use the … menu on a song and pick this playlist.");

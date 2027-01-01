@@ -436,3 +436,36 @@ msgstr "Rinomina playlist"
 
 msgid "Save"
 msgstr "Salva"
+
+msgid "Search in {}"
+msgstr "Cerca in {}"
+
+msgid "No song in this playlist matches."
+msgstr "Nessun brano di questa playlist corrisponde."
+
+msgid "Playlist backup"
+msgstr "Backup playlist"
+
+msgid "Saves playlists, favorites and history to a file: keep it safe or move it to another phone. Restoring adds to what you have, it never deletes."
+msgstr "Salva playlist, preferiti e cronologia in un file: tienilo al sicuro o portalo su un altro telefono. Il ripristino aggiunge a quello che hai, non cancella nulla."
+
+msgid "Restore"
+msgstr "Ripristina"
+
+msgid "Rename"
+msgstr "Rinomina"
+
+msgid "Duplicate playlist"
+msgstr "Duplica playlist"
+
+msgid "Delete playlist"
+msgstr "Elimina playlist"
+
+msgid "Delete this playlist?"
+msgstr "Eliminare questa playlist?"
+
+msgid "\"{}\" and its {} songs will be removed from your library. You can't undo this."
+msgstr "\"{}\" e i suoi {} brani spariranno dalla libreria. Non si può annullare."
+
+msgid "Search in this playlist"
+msgstr "Cerca in questa playlist"

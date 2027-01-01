@@ -111,6 +111,13 @@ export global App {
     in property <bool> d-loading;
     in property <bool> d-editable;
     in property <string> d-error;
+    // brani totali (d-tracks può essere filtrato dalla ricerca)
+    in property <int> d-count;
+    in-out property <string> d-filter;
+    // telefono: pagina di ricerca dentro la playlist
+    in-out property <bool> d-searching;
+    // richiesta di conferma prima di eliminare la playlist aperta
+    in-out property <bool> confirm-delete;
 
     // ---- riproduzione ----
     in property <bool> has-track;
@@ -200,6 +207,8 @@ export global App {
     callback download-detail();
     callback rename-playlist(string);
     callback delete-playlist();
+    callback duplicate-playlist();
+    callback filter-detail(string);
 
     // ---- callback: player ----
     callback play-pause();
@@ -230,4 +239,6 @@ export global App {
     callback set-lang(int);
     callback clear-cache();
     callback open-data-folder();
+    callback backup-save();
+    callback backup-restore();
 }

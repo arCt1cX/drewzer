@@ -424,6 +424,58 @@ export component AppWindow inherits Window {
         }
     }
 
+    // ---------- conferma: elimina playlist ----------
+    if App.confirm-delete: Rectangle {
+        background: #000000a0;
+        TouchArea {
+            clicked => { App.confirm-delete = false; }
+        }
+        Rectangle {
+            width: 420px;
+            height: 200px;
+            border-radius: 20px;
+            background: Theme.surface2;
+            border-width: 1px;
+            border-color: Theme.line;
+            drop-shadow-blur: 40px;
+            drop-shadow-color: #000c;
+            TouchArea { }
+            VerticalLayout {
+                padding: 24px;
+                spacing: 12px;
+                Text {
+                    text: @tr("Delete this playlist?");
+                    font-size: 20px;
+                    font-weight: 800;
+                    color: Theme.text;
+                }
+                Text {
+                    text: @tr("\"{}\" and its {} songs will be removed from your library. You can't undo this.", App.d-title, App.d-count);
+                    font-size: 14px;
+                    color: Theme.muted;
+                    wrap: word-wrap;
+                    vertical-stretch: 1;
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: end;
+                    Pill {
+                        text: @tr("Cancel");
+                        clicked => { App.confirm-delete = false; }
+                    }
+                    Pill {
+                        text: @tr("Delete");
+                        danger: true;
+                        clicked => {
+                            App.confirm-delete = false;
+                            App.delete-playlist();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // ---------- toast ----------
     toast := Rectangle {
         property <int> serial: App.toast-serial;

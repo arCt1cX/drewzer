@@ -24,6 +24,7 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
+import android.util.Log;
 import android.view.KeyEvent;
 
 import java.io.InputStream;
@@ -53,6 +54,8 @@ public class PlaybackService extends Service {
     // ultimo stato ricevuto da Rust (il servizio può nascere dopo)
     private static String sTitle = "", sArtist = "", sAlbum = "", sCover = "";
     private static boolean sPlaying;
+    /** In riproduzione ma senza dati (rete lenta): il tempo della notifica deve stare fermo. */
+    private static boolean sBuffering;
     private static long sPos, sDur;
     /** Quando è stata misurata sPos (elapsedRealtime): l'auto calcola da qui la posizione. */
     private static long sPosAt;
@@ -141,7 +144,8 @@ public class PlaybackService extends Service {
 
     /** Da Rust (qualsiasi thread): stato del brano in riproduzione. */
     public static void update(final Context ctx, final String title, final String artist, final String album,
-                              final String cover, final boolean playing, final long posMs, final long durMs) {
+                              final String cover, final boolean playing, final boolean buffering,
+                              final long posMs, final long durMs) {
         main.post(new Runnable() {
             public void run() {
                 // l'utente ha ripreso a mano: niente ripresa automatica a fine chiamata
@@ -149,7 +153,7 @@ public class PlaybackService extends Service {
                     resumeOnGain = false;
                     requestFocus(ctx);
                 }
-                sTitle = title; sArtist = artist; sAlbum = album; sPlaying = playing; sPos = posMs; sDur = durMs;
+                sTitle = title; sArtist = artist; sAlbum = album; sPlaying = playing; sBuffering = buffering; sPos = posMs; sDur = durMs;
                 sPosAt = SystemClock.elapsedRealtime();
                 if (!cover.equals(sCover)) {
                     sCover = cover;
@@ -159,8 +163,23 @@ public class PlaybackService extends Service {
                     instance.refresh();
                 } else if (playing) {
                     Intent i = new Intent(ctx, PlaybackService.class);
-                    if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i); else ctx.startService(i);
+                    try {
+                        if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i); else ctx.startService(i);
+                    } catch (RuntimeException e) {
+                        // Android 12+: vietato avviarlo dallo sfondo. Un'eccezione qui chiuderebbe l'app
+                        Log.w("drewzer", "servizio non avviato: " + e);
+                    }
                 }
+            }
+        });
+    }
+
+    /** Da Rust: salva / scegli il file di backup (vedi BackupActivity). */
+    public static void backup(final Context ctx, final boolean save, final String file) {
+        main.post(new Runnable() {
+            public void run() {
+                ctx.startActivity(new Intent(ctx, BackupActivity.class)
+                        .putExtra(BackupActivity.SAVE, save).putExtra(BackupActivity.FILE, file));
             }
         });
     }
@@ -295,7 +314,7 @@ public class PlaybackService extends Service {
         return true;
     }
 
-    private static void send(int cmd, long arg) {
+    static void send(int cmd, long arg) {
         try {
             nativeCommand(cmd, arg);
         } catch (Throwable t) {
@@ -325,10 +344,11 @@ public class PlaybackService extends Service {
                 .putLong(MediaMetadata.METADATA_KEY_DURATION, sDur);
         if (sArt != null && sCover.equals(sArtFor)) md.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, sArt);
         session.setMetadata(md.build());
+        int state = !sPlaying ? PlaybackState.STATE_PAUSED : sBuffering ? PlaybackState.STATE_BUFFERING : PlaybackState.STATE_PLAYING;
         session.setPlaybackState(new PlaybackState.Builder()
                 .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
                         | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_SEEK_TO)
-                .setState(sPlaying ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, sPos, sPlaying ? 1f : 0f, sPosAt)
+                .setState(state, sPos, state == PlaybackState.STATE_PLAYING ? 1f : 0f, sPosAt)
                 .build());
 
         Notification.Builder nb = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, CHANNEL) : new Notification.Builder(this);
@@ -349,22 +369,48 @@ public class PlaybackService extends Service {
         if (sArt != null && sCover.equals(sArtFor)) nb.setLargeIcon(sArt);
         Notification n = nb.build();
 
+        // Anche IN PAUSA il servizio resta in primo piano per un po'. Se ne uscisse subito, l'app
+        // diventerebbe un processo qualunque in sottofondo: aprendo un'app pesante che ferma la
+        // musica (Instagram, TikTok) Android la chiudeva per fare spazio, e si perdeva tutto.
+        main.removeCallbacks(release);
+        if (sPlaying || foreground) {
+            goForeground(n);
+        } else {
+            ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify(NOTIF_ID, n);
+        }
         if (sPlaying) {
+            if (!wake.isHeld()) wake.acquire();
+        } else {
+            if (foreground) main.postDelayed(release, KEEP_PAUSED_MS);
+            if (wake.isHeld()) wake.release();
+        }
+    }
+
+    /** Quanto resta "in primo piano" con la musica in pausa. */
+    private static final long KEEP_PAUSED_MS = 60 * 60 * 1000;
+
+    /** In pausa da tanto: la notifica resta (si può riprendere) ma il sistema può chiudere l'app. */
+    private final Runnable release = new Runnable() {
+        public void run() {
+            if (sPlaying || !foreground) return;
+            stopForeground(false);
+            foreground = false;
+        }
+    };
+
+    private void goForeground(Notification n) {
+        try {
             if (Build.VERSION.SDK_INT >= 29) {
                 startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
             } else {
                 startForeground(NOTIF_ID, n);
             }
             foreground = true;
-            if (!wake.isHeld()) wake.acquire();
-        } else {
-            // in pausa: la notifica resta (si può riprendere) ma il sistema può chiudere il servizio
-            if (foreground) {
-                stopForeground(false);
-                foreground = false;
-            }
+        } catch (RuntimeException e) {
+            // Android 12+ può vietarlo dallo sfondo (ForegroundServiceStartNotAllowedException):
+            // meglio solo la notifica che l'app chiusa
+            Log.w("drewzer", "primo piano negato: " + e);
             ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify(NOTIF_ID, n);
-            if (wake.isHeld()) wake.release();
         }
     }
 
@@ -379,6 +425,7 @@ public class PlaybackService extends Service {
         instance = null;
         try { unregisterReceiver(noisy); } catch (Exception e) { }
         abandonFocus();
+        main.removeCallbacks(release);
         if (wake != null && wake.isHeld()) wake.release();
         if (session != null) {
             session.setActive(false);
