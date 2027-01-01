@@ -2091,6 +2091,28 @@ component NameDialog inherits Rectangle {
     }
 }
 
+// ---------------------------------------------------------------- avviso
+
+component ToastPill inherits Rectangle {
+    x: (parent.width - self.width) / 2;
+    width: min(tl.preferred-width + 40px, parent.width);
+    height: 44px;
+    border-radius: 22px;
+    background: Theme.text;
+    tl := Text {
+        width: parent.width - 24px;
+        x: 12px;
+        height: parent.height;
+        text: App.toast;
+        font-size: 14px;
+        font-weight: 600;
+        color: Theme.on-accent;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
 // ---------------------------------------------------------------- finestra
 
 export component PhoneWindow inherits Window {
@@ -2544,7 +2566,7 @@ export component PhoneWindow inherits Window {
                     }
                     MPill {
                         horizontal-stretch: 1;
-                        text: @tr("Delete");
+                        text: @tr("dialog" => "Delete");
                         danger: true;
                         clicked => {
                             App.confirm-delete = false;
@@ -2591,26 +2613,16 @@ export component PhoneWindow inherits Window {
                 self.running = false;
             }
         }
-        x: (root.width - self.width) / 2;
+        x: 16px;
         y: root.height - root.bot - root.dock-h - root.mini-h - (self.shown ? 64px : 30px);
-        width: min(tl.preferred-width + 40px, root.width - 32px);
+        width: root.width - 32px;
         height: 44px;
-        border-radius: 22px;
-        background: Theme.text;
         opacity: self.shown ? 1 : 0;
         animate opacity, y { duration: 260ms; easing: ease-out; }
-        tl := Text {
-            width: parent.width - 24px;
-            x: 12px;
-            height: parent.height;
-            text: App.toast;
-            font-size: 14px;
-            font-weight: 600;
-            color: Theme.on-accent;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-            overflow: elide;
-        }
+        // ricreata a ogni avviso: tornando da un'altra schermata (selettore file) Slint non
+        // ricalcola più la larghezza del testo e l'avviso resterebbe tagliato
+        if Math.mod(toast.serial, 2) == 0: ToastPill { }
+        if Math.mod(toast.serial, 2) == 1: ToastPill { }
     }
 
     // freccia che segue il dito durante lo swipe "indietro"

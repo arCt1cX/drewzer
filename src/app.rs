@@ -816,6 +816,8 @@ impl Ctl {
         #[cfg(target_os = "android")]
         let w = self.make_phone();
         let Some(w) = w else { return };
+        // alla prima finestra le traduzioni esistono solo da qui in poi: la chiamata sopra va a vuoto
+        let _ = slint::select_bundled_translation(if crate::i18n::it() { "it" } else { "" });
         self.bind(&w);
         *self.win.borrow_mut() = Some(w);
         self.render_all();

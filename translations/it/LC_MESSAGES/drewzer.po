@@ -266,6 +266,10 @@ msgstr "Spazio"
 msgid "Delete"
 msgstr "Cancella"
 
+msgctxt "dialog"
+msgid "Delete"
+msgstr "Elimina"
+
 msgid "queue"
 msgstr "coda"
 
