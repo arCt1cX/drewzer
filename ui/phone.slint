@@ -2094,22 +2094,22 @@ component NameDialog inherits Rectangle {
 // ---------------------------------------------------------------- avviso
 
 component ToastPill inherits Rectangle {
-    x: (parent.width - self.width) / 2;
-    width: min(tl.preferred-width + 40px, parent.width);
-    height: 44px;
-    border-radius: 22px;
-    background: Theme.text;
-    tl := Text {
-        width: parent.width - 24px;
-        x: 12px;
-        height: parent.height;
-        text: App.toast;
-        font-size: 14px;
-        font-weight: 600;
-        color: Theme.on-accent;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        overflow: elide;
+    Rectangle {
+        width: min(tl.preferred-width + 40px, root.width);
+        border-radius: 22px;
+        background: Theme.text;
+        tl := Text {
+            width: parent.width - 24px;
+            x: 12px;
+            height: parent.height;
+            text: App.toast;
+            font-size: 14px;
+            font-weight: 600;
+            color: Theme.on-accent;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
     }
 }
 
